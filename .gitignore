@@ -1,0 +1,12 @@
+# Credentials: never commit
+firmware/include/secrets.h
+
+# Zephyr / west
+build/
+twister-out*/
+.west/
+
+# Editors
+.vscode/
+.cache/
+compile_commands.json

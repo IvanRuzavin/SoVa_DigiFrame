@@ -1,0 +1,79 @@
+/*
+ * EK-RA8D2 + MikroE Arduino UNO Click Shield (MIKROE-1581)
+ *
+ *   Shield socket 1: Matrix RGB Click (FT900, SPI)
+ *   Shield socket 2: WiFi ESP Click   (ESP-WROOM-02, UART)
+ *
+ * Arduino pins from the EK-RA8D2 v1 user's manual, Table 20, and socket
+ * wiring from Zephyr's arduino_uno_click shield:
+ *
+ *   signal          shield  Arduino  RA8D2  use
+ *   SPI SCK         1+2     D13      P102   RSPCKB (SPI1)
+ *   SPI MISO        1+2     D12      P100   MISOB  (SPI1)
+ *   SPI MOSI        1+2     D11      P101   MOSIB  (SPI1)
+ *   CS              1       D10      P103   Matrix RGB CS (GPIO, not SSL)
+ *   RST             1       A3       P004   Matrix RGB reset
+ *   PWM             1       D6       P105   Matrix RGB SLP (keep high)
+ *   INT             1       D2       P011   Matrix RGB RDY
+ *   UART RX/TX      1+2     D0/D1    P808/P809  SCI7 -> WiFi ESP
+ *   RST             2       A2       P003   WiFi ESP reset
+ *   CS              2       D9       P110   WiFi ESP enable (CH_PD)
+ *
+ * Board switches: SW4-3 ON (Octo-SPI off) and SW4-4 ON (Arduino and
+ * mikroBUS on). The Arduino pins are shared with the Octo-SPI flash, so
+ * ospi0 is disabled here, and pwm1 is disabled because it claims P104/P105.
+ */
+
+/ {
+	chosen {
+		sova,matrix-spi = &spi1;
+		sova,esp-uart = &uart7;
+	};
+
+	zephyr,user {
+		matrix-cs-gpios = <&ioport1 3 GPIO_ACTIVE_LOW>;
+		matrix-rst-gpios = <&ioport0 4 GPIO_ACTIVE_HIGH>;
+		matrix-slp-gpios = <&ioport1 5 GPIO_ACTIVE_HIGH>;
+		matrix-rdy-gpios = <&ioport0 11 GPIO_ACTIVE_HIGH>;
+		esp-rst-gpios = <&ioport0 3 GPIO_ACTIVE_HIGH>;
+		esp-en-gpios = <&ioport1 10 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&ospi0 {
+	status = "disabled";
+};
+
+&pwm1 {
+	status = "disabled";
+};
+
+&pinctrl {
+	/* SPI1 without SSLB0: the Matrix RGB driver drives CS itself so it can
+	 * hold it low across a whole command, as the FT900 expects. */
+	spi1_matrix: spi1_matrix {
+		group1 {
+			/* MISOB MOSIB */
+			psels = <RA_PSEL(RA_PSEL_SPI, 1, 0)>,
+				<RA_PSEL(RA_PSEL_SPI, 1, 1)>;
+			drive-strength = "high";
+		};
+
+		group2 {
+			/* RSPCKB */
+			psels = <RA_PSEL(RA_PSEL_SPI, 1, 2)>;
+			drive-strength = "highspeed-high";
+		};
+	};
+};
+
+&spi1 {
+	pinctrl-0 = <&spi1_matrix>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&uart7 {
+	current-speed = <115200>;
+	status = "okay";
+};

@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "SoVa DigiFrame"
+
+config DIGIFRAME_START_MODE
+	int "Screen shown after power-up"
+	range 0 6
+	default 0
+	help
+	  0 clock, 1 weather, 2 air quality, 3 scrolling message,
+	  4 celebration, 5 sports, 6 panel geometry test.
+	  The SoVa app's last choice replaces it as soon as Wi-Fi is up.
+
+comment "Matrix RGB Click (FT900) pacing"
+
+config DIGIFRAME_MATRIX_SPI_HZ
+	int "SPI clock for the FT900"
+	default 1000000
+	help
+	  The NECTO build ran at 100 kHz. 1 MHz is ten times faster; if the
+	  FT900 keeps timing out, the firmware drops to the safe values below
+	  by itself (DIGIFRAME_AUTO_SAFE_PACING).
+
+config DIGIFRAME_PIXEL_GAP_US
+	int "Pause after each pixel command, in microseconds"
+	default 1000
+	help
+	  Gives the FT900 time to drop RDY before the next pixel. The NECTO
+	  build used 10 ms, which made a full 64x64 redraw take ~41 s.
+
+config DIGIFRAME_SAFE_SPI_HZ
+	int "Fallback SPI clock (known good on Clicker 4)"
+	default 100000
+
+config DIGIFRAME_SAFE_PIXEL_GAP_US
+	int "Fallback pixel pause (known good on Clicker 4)"
+	default 10000
+
+config DIGIFRAME_AUTO_SAFE_PACING
+	bool "Fall back to the safe pacing after repeated FT900 timeouts"
+	default y
+
+config DIGIFRAME_FRAME_MS
+	int "Render period of the clock screen, in milliseconds"
+	default 500
+	help
+	  The owl, stars and rain advance every few frames, so this also sets
+	  the speed of the ambient animation.
+
+config DIGIFRAME_FAST_FRAME_MS
+	int "Render period of the scrolling screens, in milliseconds"
+	default 120
+	help
+	  Used by the message and celebration screens, which move every frame.
+
+comment "Network"
+
+config DIGIFRAME_WEATHER
+	bool "Open-Meteo weather and air quality"
+	default y
+
+config DIGIFRAME_TELEGRAM
+	bool "Telegram bot control"
+	default y
+
+config DIGIFRAME_TELEGRAM_POLL_MS
+	int "Telegram poll period, in milliseconds"
+	depends on DIGIFRAME_TELEGRAM
+	default 6000
+
+config DIGIFRAME_APP_CONTROL
+	bool "SoVa app control through Firestore"
+	default y
+	help
+	  The frame signs in to the SoVa Firebase project with its own account,
+	  reads digiframe/control and writes digiframe/status.
+
+config DIGIFRAME_APP_POLL_MS
+	int "Firestore poll period, in milliseconds"
+	depends on DIGIFRAME_APP_CONTROL
+	default 2500
+
+config DIGIFRAME_STATUS_PERIOD_S
+	int "Status report period, in seconds"
+	depends on DIGIFRAME_APP_CONTROL
+	default 60
+
+endmenu
+
+source "Kconfig.zephyr"

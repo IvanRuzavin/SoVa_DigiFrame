@@ -1,0 +1,23 @@
+# West manifest: this repository is the manifest repository.
+#
+#   west init -l firmware/..      (run from the folder that contains this repo)
+#   west update
+#
+# Only the modules the EK-RA8D2 build needs are fetched.
+manifest:
+  self:
+    path: sova_digiframe
+
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.5.0
+      import:
+        name-allowlist:
+          - cmsis
+          - cmsis_6
+          - hal_renesas

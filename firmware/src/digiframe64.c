@@ -1,0 +1,1007 @@
+/*
+ * SoVa DigiFrame: 64x64 canvas on ONE Matrix RGB Click.
+ * Four 32x32 HUB75 panels form a 2x2 daisy chain controlled by one FT900.
+ * Keep the proven RDY handshake and one contiguous 5-byte SPI pixel command.
+ *
+ * Rendering is unchanged from the NECTO Studio build. New on Zephyr:
+ * faster configurable SPI pacing with an automatic fall-back to the safe
+ * Clicker 4 values, and a lock so other threads can change the screen.
+ */
+#include "df_platform.h"
+#include "digiframe64.h"
+#include "app_config.h"
+#include "matrixrgb.h"
+#include <string.h>
+#include <stdio.h>
+
+#define CANVAS_PIXELS (DF64_W * DF64_H)
+
+#ifdef CONFIG_DIGIFRAME_FRAME_MS
+#define DF64_FRAME_MS      CONFIG_DIGIFRAME_FRAME_MS
+#define DF64_FAST_FRAME_MS CONFIG_DIGIFRAME_FAST_FRAME_MS
+K_MUTEX_DEFINE(df64_state_lock);
+#else
+#define DF64_FRAME_MS      500U
+#define DF64_FAST_FRAME_MS 120U
+#endif
+/* The FT900 firmware's 4-square arrangement for four 6mm 32x32 panels. */
+#define PATTERN MATRIXRGB_PATTERN_4S_MAP_6MM
+
+/* RGB565 palette: very dark violet/blue/forest surfaces contrasted with
+ * bright magenta, cyan and fresh green highlights. A subdued palette is
+ * important on closely spaced, high-brightness LED matrix pixels. */
+#define BLACK       0x0000U
+#define DEEP        0x1027U /* midnight violet */
+#define SKY         0x110CU /* dark blue sky */
+#define NAVY        0x196EU /* subdued ocean blue */
+#define GRAY        0x8410U
+#define DIM         0x318CU /* muted blue-gray */
+#define WHITE       0xFFFFU
+#define PINK        0xFC5DU /* bright pink */
+#define PURPLE      0xA2FDU /* bright violet */
+#define DARK_PURPLE 0x40ABU /* shadow violet */
+#define CYAN        0x7E7FU
+#define BLUE        0x349FU /* bright blue */
+#define DARK_BLUE   0x096EU /* deep blue accent */
+#define GREEN       0x77ECU /* bright green */
+#define LEAF        0x2B69U /* forest green */
+#define DARK_GREEN  0x0965U /* shadow green */
+#define YELLOW      0xFFE0U
+#define ORANGE      0xFC80U
+#define RED         0xF980U
+#define BARK        0x8B63U /* clearly visible brown branches */
+#define BARK_DARK   0x5142U
+#define SUNSET_GOLD 0xFD20U
+#define RAIN_BLUE   0x2C5FU
+#define STAR_DIM    0x630EU
+/* Owl, moon and foliage tones (RGB565). */
+#define OWL_BROWN   0x8AC5U
+#define OWL_DARK    0x59A3U
+#define OWL_TAN     0xC4ACU
+#define OWL_FACE    0xEE73U
+#define MOON_LIGHT  0xFFB9U
+#define MOON_MID    0xC5D2U
+#define MOON_SHADOW 0x2126U
+#define LEAF_LIGHT  0x6DEAU
+/* Subtle sky bands; only switch palette at solar phases, not every minute. */
+#define SKY_DARK    0x0806U
+#define SKY_NIGHT   0x080BU
+#define SKY_DAWN    0x186CU
+#define SKY_MORNING 0x216FU
+#define SKY_DAY     0x21B3U
+#define SKY_CLOUDY  0x194DU
+#define SKY_SUNSET  0x388EU
+
+static matrixrgb_t controller;
+static bool opened = false;
+static uint8_t brightness_applied = 0U;
+static uint8_t brightness_percent = (uint8_t)DF64_BRIGHTNESS_PERCENT;
+static bool night_active = false;
+static int8_t schedule_state = -1;  /* -1 unknown, 0 day, 1 night */
+static uint8_t brightness_target = (uint8_t)DF64_DAY_BRIGHTNESS;
+
+/* Scale the FT900 hardware brightness, not the RGB565 framebuffer. */
+static uint8_t calculate_brightness(void)
+{
+    uint32_t base = night_active ? DF64_NIGHT_BRIGHTNESS : DF64_DAY_BRIGHTNESS;
+    uint32_t level = (base * (uint32_t)brightness_percent + 50U) / 100U;
+    if (brightness_percent != 0U && base != 0U && level == 0U) level = 1U;
+    return (uint8_t)level;
+}
+static bool online = false;
+static uint16_t desired[CANVAS_PIXELS];
+static uint16_t shown[CANVAS_PIXELS];
+static bool initialized = false;
+static bool pending = false;
+static unsigned int scan_cursor = 0U;
+static uint32_t frame_number = 0U;
+static df64_mode_t current_mode = DF64_CLOCK;
+static char message_text[DF64_MESSAGE_MAX + 1U] = "HELLO FROM SOVA!";
+static bool safe_pacing = false;
+static unsigned int failures_since_canvas = 0U;
+static df64_score_t score_state;
+
+volatile uint32_t df64_pixels_sent = 0U;
+volatile uint32_t df64_ready_timeouts = 0U;
+volatile uint32_t df64_recovery_attempts = 0U;
+volatile uint16_t df64_failed_x = 0U;
+volatile uint16_t df64_failed_y = 0U;
+volatile uint32_t df64_completed_canvases = 0U;
+
+static unsigned int canvas_index(unsigned int x, unsigned int y)
+{
+    return y * DF64_W + x;
+}
+
+/* Positions in the intended front-facing picture, in TL/TR/BL/BR order.
+ * The FT900 4S pattern still owns a single 64x64 hardware image. Its
+ * *original* (pre-rearrangement) panel positions define its memory slots:
+ *   slot 4=TL, slot 3=TR, slot 2=BL, slot 1=BR.
+ * Panel-to-slot assignments can also be changed when HUB75 order changes.
+ *
+ * Mounting and rotation are completely separate from the rendering code.
+ * Map logical XY -> the FT900 memory XY for the correct physical LED.
+ * The inverse rotation compensates for a panel physically turned clockwise.
+ */
+static const uint8_t panel_at_position[4] = {
+    DF64_TOP_LEFT_PANEL, DF64_TOP_RIGHT_PANEL,
+    DF64_BOTTOM_LEFT_PANEL, DF64_BOTTOM_RIGHT_PANEL
+};
+static const uint8_t panel_ft900_slot[4] = {
+    DF64_P1_FT900_SLOT, DF64_P2_FT900_SLOT,
+    DF64_P3_FT900_SLOT, DF64_P4_FT900_SLOT
+};
+static const uint16_t panel_rotation[4] = {
+    DF64_P1_ROTATION, DF64_P2_ROTATION, DF64_P3_ROTATION, DF64_P4_ROTATION
+};
+
+static void controller_xy(uint16_t logical_x, uint16_t logical_y,
+                          uint16_t *ft900_x, uint16_t *ft900_y)
+{
+    uint8_t position = (uint8_t)((logical_x >= 32U ? 1U : 0U) +
+                                 (logical_y >= 32U ? 2U : 0U));
+    uint8_t panel = panel_at_position[position];
+    uint8_t slot = panel_ft900_slot[panel - 1U];
+    uint16_t local_x = logical_x % 32U;
+    uint16_t local_y = logical_y % 32U;
+    uint16_t native_x, native_y;
+
+    switch (panel_rotation[panel - 1U]) {
+        case 90U:  /* Physically 90 deg clockwise: compensate anticlockwise. */
+            native_x = local_y;
+            native_y = 31U - local_x;
+            break;
+        case 180U:
+            native_x = 31U - local_x;
+            native_y = 31U - local_y;
+            break;
+        case 270U:
+            native_x = 31U - local_y;
+            native_y = local_x;
+            break;
+        default:
+            native_x = local_x;
+            native_y = local_y;
+            break;
+    }
+
+    /* Slot mapping follows the original 4S firmware memory arrangement. */
+    *ft900_x = (uint16_t)(native_x + ((slot == 1U || slot == 3U) ? 32U : 0U));
+    *ft900_y = (uint16_t)(native_y + ((slot == 1U || slot == 2U) ? 32U : 0U));
+}
+
+static void put_pixel(int x, int y, uint16_t color)
+{
+    if (x >= 0 && y >= 0 && x < (int)DF64_W && y < (int)DF64_H)
+        desired[canvas_index((unsigned int)x, (unsigned int)y)] = color;
+}
+static void box_fill(int x, int y, int w, int h, uint16_t color)
+{
+    int yy, xx;
+    for (yy = 0; yy < h; ++yy)
+        for (xx = 0; xx < w; ++xx) put_pixel(x+xx, y+yy, color);
+}
+static void hline(int x, int y, int w, uint16_t color)
+{
+    box_fill(x,y,w,1,color);
+}
+static void outline(int x, int y, int w, int h, uint16_t color)
+{
+    hline(x,y,w,color); hline(x,y+h-1,w,color);
+    box_fill(x,y,1,h,color); box_fill(x+w-1,y,1,h,color);
+}
+
+/* 5x7 bitmap font, shared by every UI screen; rows are 5 MSB-aligned bits.
+ * Character keys avoid nonportable font pointers and dynamic allocation. */
+typedef struct { char ch; uint8_t bit_rows[7]; } font_glyph_t;
+static const font_glyph_t glyphs[] = {
+    {' ',{0,0,0,0,0,0,0}}, {'0',{14,17,19,21,25,17,14}},
+    {'1',{4,12,4,4,4,4,14}}, {'2',{14,17,1,2,4,8,31}},
+    {'3',{30,1,1,14,1,1,30}}, {'4',{2,6,10,18,31,2,2}},
+    {'5',{31,16,16,30,1,1,30}}, {'6',{14,16,16,30,17,17,14}},
+    {'7',{31,1,2,4,8,8,8}}, {'8',{14,17,17,14,17,17,14}},
+    {'9',{14,17,17,15,1,1,14}}, {'A',{14,17,17,31,17,17,17}},
+    {'B',{30,17,17,30,17,17,30}}, {'C',{15,16,16,16,16,16,15}},
+    {'D',{30,17,17,17,17,17,30}}, {'E',{31,16,16,30,16,16,31}},
+    {'F',{31,16,16,30,16,16,16}}, {'G',{15,16,16,19,17,17,15}},
+    {'H',{17,17,17,31,17,17,17}}, {'I',{14,4,4,4,4,4,14}},
+    {'J',{7,2,2,2,18,18,12}}, {'K',{17,18,20,24,20,18,17}},
+    {'L',{16,16,16,16,16,16,31}}, {'M',{17,27,21,21,17,17,17}},
+    {'N',{17,25,21,19,17,17,17}}, {'O',{14,17,17,17,17,17,14}},
+    {'P',{30,17,17,30,16,16,16}}, {'Q',{14,17,17,17,21,18,13}},
+    {'R',{30,17,17,30,20,18,17}}, {'S',{15,16,16,14,1,1,30}},
+    {'T',{31,4,4,4,4,4,4}}, {'U',{17,17,17,17,17,17,14}},
+    {'V',{17,17,17,17,17,10,4}}, {'W',{17,17,17,21,21,21,10}},
+    {'X',{17,17,10,4,10,17,17}}, {'Y',{17,17,10,4,4,4,4}},
+    {'Z',{31,1,2,4,8,16,31}}, {'!',{4,4,4,4,4,0,4}},
+    {'?',{14,17,1,2,4,0,4}}, {':',{0,4,4,0,4,4,0}},
+    {'.',{0,0,0,0,0,12,12}}, {'-',{0,0,0,31,0,0,0}},
+    {'/',{1,1,2,4,8,16,16}}, {'%',{17,18,4,8,19,17,0}},
+    {'+', {0,4,4,31,4,4,0}}, {'*',{0,21,14,31,14,21,0}},
+    {'=',{0,0,31,0,31,0,0}}
+};
+static const uint8_t *font_rows(char ch)
+{
+    unsigned int k;
+    for (k=0; k<sizeof(glyphs)/sizeof(glyphs[0]); ++k)
+        if (glyphs[k].ch == ch) return glyphs[k].bit_rows;
+    return glyphs[0].bit_rows;
+}
+static void draw_char(char ch, int x, int y, int scale, uint16_t c)
+{
+    const uint8_t *bits = font_rows(ch);
+    int xx, yy;
+    for (yy=0; yy<7; ++yy)
+        for (xx=0; xx<5; ++xx)
+            if ((bits[yy] & (1U<<(4-xx))) != 0U)
+                box_fill(x+xx*scale,y+yy*scale,scale,scale,c);
+}
+static void text_at(const char *s, int x, int y, int scale, uint16_t c)
+{
+    while (*s) { draw_char(*s++,x,y,scale,c); x+=scale*6; }
+}
+static void center_text(const char *s, int y, int scale, uint16_t c)
+{
+    int n = (int)strlen(s);
+    text_at(s,(64 - (n*6-1)*scale)/2,y,scale,c);
+}
+static void clock_text(const df64_time_t *t)
+{
+    char tmp[16];
+    if (!t || !t->valid) {
+        center_text("SYNC",1,2,PINK);
+        center_text("TIME",17,1,GRAY);
+        return;
+    }
+    /* Always show Belgrade local time in 24-hour HH:MM, including 00:xx. */
+    (void)snprintf(tmp,sizeof(tmp),"%02d:%02d",t->hour,t->minute);
+    center_text(tmp,2,2,DARK_PURPLE); /* one-pixel depth shadow */
+    center_text(tmp,1,2,PINK);
+    hline(2,18,60,DARK_PURPLE);
+    if (t->second >= 0 && t->second < 60) {
+        int secs = t->second;
+        if (secs > 0) hline(2,18,secs,PURPLE);
+        put_pixel(2+secs,18,PINK);
+    }
+}
+static void sparkle(int x, int y, uint16_t c)
+{
+    put_pixel(x,y,c); put_pixel(x+1,y,c); put_pixel(x-1,y,c);
+    put_pixel(x,y+1,c); put_pixel(x,y-1,c);
+}
+/* ---- Sprite helper ---------------------------------------------------
+ * Pictures are small text bitmaps: one char per pixel, '.' = transparent.
+ * A palette maps each char to RGB565, so artwork is easy to read and edit. */
+typedef struct { char key; uint16_t color; } pal_t;
+static void sprite(const char *const *rows, int nrows, int x, int y,
+                   const pal_t *pal, int npal)
+{
+    int r, k;
+    for (r = 0; r < nrows; ++r) {
+        const char *row = rows[r];
+        int c;
+        for (c = 0; row[c]; ++c) {
+            if (row[c] == '.') continue;
+            for (k = 0; k < npal; ++k)
+                if (pal[k].key == row[c]) { put_pixel(x+c, y+r, pal[k].color); break; }
+        }
+    }
+}
+static uint16_t shade565(uint16_t c) { return (uint16_t)((c >> 1) & 0x7BEFU); }
+
+/* Puffy two-tone cloud, 17x6. Base colour c, bottom rows in its half shade. */
+static void sky_cloud(int x, int y, uint16_t c)
+{
+    static const char *const rows[] = {
+        "......HHHH.......",
+        "...HHHHHHHH.HHH..",
+        ".HHHHHHHHHHHHHHH.",
+        "HHHHHHHHHHHHHHHHH",
+        "SSSSSSSSSSSSSSSSS",
+        ".SSSSSSSSSSSSSSS.",
+    };
+    pal_t pal[2];
+    pal[0].key = 'H'; pal[0].color = c;
+    pal[1].key = 'S'; pal[1].color = shade565(c);
+    sprite(rows, 6, x, y, pal, 2);
+}
+/* Round sun in a 12x12 box at (x,y): disc r=4 with orange rim; the
+ * short rays alternate between straight and diagonal every few frames. */
+static unsigned int slow_anim(unsigned int frames);
+static void sun_icon(int x, int y)
+{
+    int cx = x + 6, cy = y + 5, dx, dy;
+    bool diag = (slow_anim(DF64_STAR_TWINKLE_FRAMES) & 1U) != 0U;
+    for (dy = -4; dy <= 4; ++dy)
+        for (dx = -4; dx <= 4; ++dx) {
+            int d = dx*dx + dy*dy;
+            if (d <= 17) put_pixel(cx+dx, cy+dy, d >= 13 ? ORANGE : YELLOW);
+        }
+    if (!diag) {
+        put_pixel(cx, cy-6, YELLOW); put_pixel(cx, cy+6, YELLOW);
+        put_pixel(cx-6, cy, YELLOW); put_pixel(cx+6, cy, YELLOW);
+    } else {
+        put_pixel(cx-5, cy-5, ORANGE); put_pixel(cx+5, cy-5, ORANGE);
+        put_pixel(cx-5, cy+5, ORANGE); put_pixel(cx+5, cy+5, ORANGE);
+    }
+}
+/* The FT900 controller is not a DMA HUB75 scan engine. Slow decorative
+ * motion is quantized to a few pixels per completed frame to preserve RDY. */
+static unsigned int slow_anim(unsigned int frames)
+{
+#if DF64_ENABLE_AMBIENT_MOTION
+    return frame_number / frames;
+#else
+    (void)frames;
+    return 0U;
+#endif
+}
+
+/* ---- Brown owl on a branch (left side of the scene, x=0..31) ----------
+ * Head 14x10 and body 16x10 are separate sprites so only the head moves.
+ * Night: wide eyes that look left / centre / right and blink.
+ * Day:   sleepy half-closed eyes with an occasional slow blink.
+ * Rain:  a small pink umbrella above the ear tufts. */
+static const pal_t OWL_PAL[] = {
+    {'D',OWL_DARK},{'B',OWL_BROWN},{'L',OWL_TAN},{'F',OWL_FACE},{'O',ORANGE}
+};
+static void owl_eye(int x, int y, int look, bool night, bool closed)
+{
+    if (closed) { hline(x, y+1, 4, OWL_DARK); hline(x, y+2, 4, OWL_FACE); return; }
+    if (night) {
+        box_fill(x, y, 4, 3, YELLOW);
+        box_fill(x+1+look, y, 2, 2, BLACK);       /* pupil: look = -1/0/+1 */
+        put_pixel(x+1+look, y, WHITE);           /* catch-light */
+    } else {
+        hline(x, y, 4, OWL_BROWN);               /* heavy lid */
+        hline(x, y+1, 4, YELLOW);
+        box_fill(x+1, y+1, 2, 1, BLACK);
+        hline(x, y+2, 4, OWL_FACE);
+    }
+}
+static void draw_owl(int x, int y, bool night, bool umbrella)
+{
+    static const char *const head[] = {
+        ".D..........D.",
+        ".DD........DD.",
+        ".BDBBBBBBBBDB.",
+        "BBFFFFBBFFFFBB",
+        "BF....FF....FB",
+        "BF....FF....FB",
+        "BF....OO....FB",
+        "BFFFFFOOFFFFFB",
+        ".BBFFFFFFFFBB.",
+        "..BBBBBBBBBB..",
+    };
+    static const char *const body[] = {
+        "..BBBBBBBBBBBB..",
+        ".DBBLLLLLLLLBBD.",
+        "DDBLLBLLBLLLLBDD",
+        "DDBLLLLLLLLLLBDD",
+        "DDBLBLLBLLBLLBDD",
+        "DDBLLLLLLLLLLBDD",
+        ".DBLLBLLBLLBLBD.",
+        ".DDBLLLLLLLLBDD.",
+        "..DDBBBBBBBBDD..",
+        "...DD.O..O.DD...",
+    };
+    unsigned int beat = slow_anim(DF64_CAT_MOTION_FRAMES) % 8U;
+    int look = 0, hx;
+    bool blink;
+    if (night) {
+        /* centre, left, left, centre, right, right, centre, blink */
+        look = (beat==1U||beat==2U) ? -1 : (beat==4U||beat==5U) ? 1 : 0;
+        blink = (beat == 7U);
+    } else blink = (beat == 3U);
+    hx = x + 1 + look;                            /* head turns by 1 px */
+
+    /* Branch with a twig and leaves; talons grip it. */
+    box_fill(0, y+20, 31, 2, BARK);
+    hline(0, y+22, 28, BARK_DARK);
+    hline(24, y+19, 3, BARK); put_pixel(27, y+18, BARK);
+    box_fill(27, y+16, 3, 2, LEAF); put_pixel(30, y+16, LEAF_LIGHT);
+    box_fill(1, y+18, 3, 2, LEAF); put_pixel(2, y+17, LEAF_LIGHT);
+
+    sprite(body, 10, x, y+10, OWL_PAL, 5);
+    sprite(head, 10, hx, y+1, OWL_PAL, 5);
+    owl_eye(hx+2, y+5, look, night, blink);
+    owl_eye(hx+8, y+5, look, night, blink);
+
+    if (umbrella) {
+        box_fill(x+17, y-1, 1, 12, GRAY);         /* handle beside the owl */
+        put_pixel(x+16, y+10, GRAY);
+        /* Two-row canopy at y-3..y-2 stays below the seconds bar. */
+        hline(x+6, y-3, 15, PINK);
+        hline(x+3, y-2, 21, PINK);
+        put_pixel(x+8, y-2, PURPLE); put_pixel(x+13, y-2, PURPLE);
+        put_pixel(x+18, y-2, PURPLE);
+        put_pixel(x+3, y-1, PURPLE); put_pixel(x+23, y-1, PURPLE);
+    }
+}
+
+typedef enum {
+    SCENE_NIGHT=0, SCENE_DAWN, SCENE_MORNING,
+    SCENE_DAY, SCENE_GOLDEN, SCENE_DUSK
+} scene_phase_t;
+typedef enum {
+    WX_CLEAR=0, WX_PARTLY, WX_OVERCAST, WX_RAIN, WX_SNOW
+} sky_weather_t;
+
+/* Local HH:MM returned by Open-Meteo daily sunrise/sunset (same local
+ * timezone as the SNTP-adjusted clock). Validate both syntax and date:
+ * otherwise a previous day's weather must not set today's dawn/dusk. */
+static int parse_hhmm(const char *s)
+{
+    int h,m;
+    if(!s || s[0]<'0'||s[0]>'2'||s[1]<'0'||s[1]>'9'||
+       s[2]!=':'||s[3]<'0'||s[3]>'5'||s[4]<'0'||s[4]>'9'||s[5]!=0)
+        return -1;
+    h=(s[0]-'0')*10+s[1]-'0';m=(s[3]-'0')*10+s[4]-'0';
+    return (h<24)?h*60+m:-1;
+}
+static bool solar_times(const df64_time_t *t,const weather_data_t *w,
+                        int *rise,int *set)
+{
+    char date[16];
+    if(!t || !t->valid || !w || !w->valid) return false;
+    (void)snprintf(date,sizeof(date),"%04d-%02d-%02d",t->year,t->month,t->day);
+    if(strcmp(date,w->day_date)!=0) return false;
+    *rise=parse_hhmm(w->sunrise);
+    *set=parse_hhmm(w->sunset);
+    return *rise>=0 && *set>=0 && *set>*rise;
+}
+static scene_phase_t scene_phase(const df64_time_t *t,const weather_data_t *w)
+{
+    int rise=6*60, set=19*60, now;
+    /* Until SNTP is available, use real-time API day flag if present;
+     * otherwise show a cheerful daytime scene instead of invented time. */
+    if(!t || !t->valid)
+        return (w && w->valid && w->is_day==0)?SCENE_NIGHT:SCENE_DAY;
+    (void)solar_times(t,w,&rise,&set);
+    now=t->hour*60+t->minute;
+    if(now<rise-30 || now>=set+35) return SCENE_NIGHT;
+    if(now<rise+10) return SCENE_DAWN;
+    if(now<rise+55) return SCENE_MORNING;
+    if(now<set-45) return SCENE_DAY;
+    if(now<set+10) return SCENE_GOLDEN;
+    return SCENE_DUSK;
+}
+/* Brightness follows the clock, not the sun: night level from 21:00,
+ * day level from 07:00. Returns -1 while the time is unknown. */
+static int brightness_schedule(const df64_time_t *t)
+{
+    unsigned int now;
+    if(!t || !t->valid) return -1;
+    now=(unsigned int)(t->hour*60+t->minute);
+    return (now>=DF64_NIGHT_START_MIN || now<DF64_DAY_START_MIN) ? 1 : 0;
+}
+static sky_weather_t sky_weather(const weather_data_t *w)
+{
+    int __code;
+    /* Unknown weather: pleasant clear sky, no invented temperature/rain. */
+    if(!w || !w->valid) return WX_CLEAR;
+    __code=w->weather_code;
+    if((__code>=51 && __code<=67) || (__code>=80 && __code<=82) ||
+       __code==95 || __code==96 || __code==99) return WX_RAIN;
+    if((__code>=71 && __code<=77) || (__code>=85 && __code<=86)) return WX_SNOW;
+    if(__code==3 || __code==45 || __code==48) return WX_OVERCAST;
+    if(__code==2 || (w->cloud_cover != DATA_MISSING && w->cloud_cover>=65))
+        return WX_PARTLY;
+    return WX_CLEAR;
+}
+static void background_sky(scene_phase_t phase,sky_weather_t weather)
+{
+    int y;
+    (void)phase;
+    (void)weather;
+    /* User-requested minimalist scene: no colored sky bands.
+     * Keep the illustration area neutral so weather objects, stars, moon,
+     * sun, clouds and the cat stand out cleanly on the matrix. */
+    for(y=20;y<=44;++y) hline(0,y,64,BLACK);
+}
+/* ---- Moon with the real phase for today's date ----------------------
+ * Age in days since a known new moon (2000-01-06), synodic month 29.53 d.
+ * Disc r=5; lit side computed per pixel, dark side drawn as faint
+ * earthshine so the full outline stays visible. Integer maths only. */
+static long days_from_civil(int y, int m, int d)
+{
+    long era, yoe, doy, doe;
+    y -= m <= 2;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = y - era * 400;
+    doy = (153L * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097L + doe - 719468L;
+}
+static int moon_age(const df64_time_t *t)
+{
+    long hundredths;
+    if (!t || !t->valid) return 5;                   /* pleasant crescent */
+    hundredths = (days_from_civil(t->year, t->month, t->day) -
+                  days_from_civil(2000, 1, 6)) * 100L + t->hour * 100L / 24L;
+    hundredths %= 2953L;
+    if (hundredths < 0) hundredths += 2953L;
+    return (int)(hundredths / 100L);                 /* 0..29 */
+}
+static void moon_icon(int cx, int cy, const df64_time_t *t)
+{
+    static const signed char COS100[30] = {
+        100,98,91,80,66,49,29,8,-13,-34,-53,-70,-83,-93,-99,
+        -100,-97,-89,-77,-62,-44,-24,-3,18,38,57,73,86,95,99 };
+    int age = moon_age(t), k = COS100[age], dx, dy;
+    bool waxing = age < 15;
+    for (dy = -5; dy <= 5; ++dy) {
+        int w10 = 0, rem = (25 - dy*dy) * 100;
+        while ((w10+1)*(w10+1) <= rem) ++w10;        /* half-width x10 */
+        for (dx = -5; dx <= 5; ++dx) {
+            int d = dx*dx + dy*dy;
+            bool lit;
+            if (d > 27) continue;
+            lit = waxing ? (dx*1000 >= k*w10) : (-dx*1000 >= k*w10);
+            if (!lit) { put_pixel(cx+dx, cy+dy, MOON_SHADOW); continue; }
+            put_pixel(cx+dx, cy+dy, d >= 21 ? MOON_MID : MOON_LIGHT);
+        }
+    }
+    /* A few craters, only where the surface is lit. */
+    {
+        static const signed char cr[3][2] = {{-2,-1},{1,2},{2,-2}};
+        int i;
+        for (i = 0; i < 3; ++i) {
+            int x = cr[i][0], yy = cr[i][1], w10 = 0, rem = (25 - yy*yy) * 100;
+            while ((w10+1)*(w10+1) <= rem) ++w10;
+            if (waxing ? (x*1000 >= k*w10) : (-x*1000 >= k*w10))
+                put_pixel(cx+x, cy+yy, MOON_MID);
+        }
+    }
+}
+/* Sunrise/sunset times move the sun in small 1-pixel increments every few
+ * minutes, not on each animation tick. No API: use 06:00 and 19:00. */
+static int sun_height(const df64_time_t *t,const weather_data_t *w,
+                      scene_phase_t phase)
+{
+    int rise=360,set=1140,now;
+    if(!t || !t->valid) return 22;
+    (void)solar_times(t,w,&rise,&set);
+    now=t->hour*60+t->minute;
+    if(phase==SCENE_DAWN) return 34-(now-(rise-30))*9/40;
+    if(phase==SCENE_MORNING) return 25-(now-(rise+10))*4/45;
+    if(phase==SCENE_GOLDEN) return 21+(now-(set-45))*12/55;
+    return 21;
+}
+static void twinkling_stars(void)
+{
+    static const signed char st[7][2] = {
+        {34,22},{41,31},{29,34},{59,39},{37,40},{61,22},{26,25} };
+    unsigned int beat = slow_anim(DF64_STAR_TWINKLE_FRAMES), i;
+    for (i = 0; i < 7U; ++i) {
+        uint16_t c = ((beat + i) % 3U) == 0U ? WHITE : ((i & 1U) ? STAR_DIM : GRAY);
+        put_pixel(st[i][0], st[i][1], c);
+    }
+    /* One star at a time flashes a small cross. */
+    {
+        unsigned int j = beat % 7U;
+        int x = st[j][0], y = st[j][1];
+        put_pixel(x-1, y, STAR_DIM); put_pixel(x+1, y, STAR_DIM);
+        put_pixel(x, y-1, STAR_DIM); put_pixel(x, y+1, STAR_DIM);
+    }
+}
+static void rain_drops(bool snow)
+{
+    unsigned int i, beat = slow_anim(DF64_RAIN_MOTION_FRAMES) % 4U;
+    for (i = 0; i < 7U; ++i) {
+        int x = 33 + (int)i * 4;
+        int y = 30 + (int)((i*5U + beat*3U) % 13U);
+        if (snow) {
+            put_pixel(x + (int)((beat + i) & 1U), y, WHITE);
+        } else {
+            put_pixel(x, y, RAIN_BLUE);           /* short slanted streak */
+            put_pixel(x-1, y+1, DARK_BLUE);
+        }
+    }
+}
+static void scene(const df64_time_t *t,const weather_data_t *w)
+{
+    scene_phase_t phase=scene_phase(t,w);
+    sky_weather_t weather=sky_weather(w);
+    bool night=(phase==SCENE_NIGHT || phase==SCENE_DUSK);
+    bool wet=(weather==WX_RAIN || weather==WX_SNOW);
+    background_sky(phase,weather);
+    /* Right half (x>=26) is sky; the owl and branch own the left half. */
+    if(night) {
+        twinkling_stars();
+        moon_icon(50,27,t);
+        if(weather==WX_OVERCAST || wet) sky_cloud(38,31,DARK_PURPLE);
+    } else if(weather==WX_CLEAR) {
+        sun_icon(44,sun_height(t,w,phase));
+        sky_cloud(27,29,GRAY);
+    } else if(weather==WX_PARTLY) {
+        sun_icon(44,sun_height(t,w,phase));
+        sky_cloud(31,32,GRAY);
+    } else {
+        sky_cloud(42,21,GRAY);
+        sky_cloud(29,27,wet ? DIM : GRAY);
+    }
+    if(wet) rain_drops(weather==WX_SNOW);
+    draw_owl(6,22,night,!night && weather==WX_RAIN);
+}
+/* Bottom-right 17x16 corner (x=47..63, y=48..63): 3-letter month on top,
+ * US AQI value below it, both right-aligned. 3 glyphs = 17 px wide. */
+static uint16_t aqi_color(int aqi)
+{
+    return aqi <= 50 ? GREEN : aqi <= 100 ? YELLOW : aqi <= 150 ? ORANGE : RED;
+}
+static void right_text(const char *s, int y, uint16_t c)
+{
+    int n = (int)strlen(s);
+    text_at(s, 64 - (n*6-1), y, 1, c);
+}
+static void footer(const df64_time_t *t, const weather_data_t *w,
+                   const air_data_t *a, bool wifi)
+{
+    static const char *DOW[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+    static const char *MON[12] = {"JAN","FEB","MAR","APR","MAY","JUN",
+                                  "JUL","AUG","SEP","OCT","NOV","DEC"};
+    char tmp[20];
+    int temp;
+    hline(0,46,64,DARK_BLUE);
+    if (t && t->valid && t->weekday>=0 && t->weekday<7) {
+        (void)snprintf(tmp,sizeof(tmp),"%s %02d",DOW[t->weekday],t->day);
+        text_at(tmp,1,48,1,CYAN);
+    } else text_at("BELGRADE",1,48,1,CYAN);
+    if (w && w->valid && w->temperature_x10 != DATA_MISSING) {
+        temp = w->temperature_x10;
+        temp = temp < 0 ? -((-temp+5)/10) : (temp+5)/10;
+        (void)snprintf(tmp,sizeof(tmp),"%dC",temp);
+        text_at(tmp,1,57,1,ORANGE);
+    } else {
+        text_at("--C",1,57,1,GRAY);
+    }
+    if (t && t->valid && t->month>=1 && t->month<=12)
+        right_text(MON[t->month-1],48,CYAN);
+    else right_text("---",48,GRAY);
+    /* "AQI" label + value, right-aligned on the temperature row. A 2 px gap
+     * (not a full space) keeps "AQI 153" clear of temperatures like "-12C". */
+    {
+        bool aqi_ok = a && a->valid && a->us_aqi>=0 && a->us_aqi<1000;
+        int vx;
+        if (aqi_ok) (void)snprintf(tmp,sizeof(tmp),"%d",a->us_aqi);
+        else (void)snprintf(tmp,sizeof(tmp),"--");
+        vx = 64 - ((int)strlen(tmp)*6-1);
+        text_at("AQI", vx - 2 - 17, 57, 1, GRAY);
+        text_at(tmp, vx, 57, 1, aqi_ok ? aqi_color(a->us_aqi) : GRAY);
+    }
+    put_pixel(63,0,wifi ? GREEN : RED);
+}
+static void weather_symbol(int x, int y, int __code, bool valid)
+{
+    if (!valid) { sun_icon(x,y); sky_cloud(x+7,y+5,GRAY); return; }
+    if (__code == 0) sun_icon(x+4,y);
+    else if (__code >= 95) {sky_cloud(x,y,GRAY); sparkle(x+6,y+14,YELLOW);}
+    else if (__code >= 51) {sky_cloud(x,y,GRAY); put_pixel(x+3,y+11,BLUE); put_pixel(x+8,y+14,BLUE); put_pixel(x+14,y+11,BLUE);}
+    else {sun_icon(x,y); sky_cloud(x+6,y+5,GRAY);}
+}
+static void weather_screen(const weather_data_t *w, bool wifi)
+{
+    char tmp[20];
+    bool valid = w && w->valid && w->temperature_x10 != DATA_MISSING;
+    center_text("WEATHER",3,1,CYAN);
+    hline(5,13,54,NAVY);
+    weather_symbol(21,20,valid ? w->weather_code : -1,valid);
+    if (valid) {
+        int v=w->temperature_x10;
+        v= v < 0 ? -((-v+5)/10) : (v+5)/10;
+        (void)snprintf(tmp,sizeof(tmp),"%dC",v);
+        center_text(tmp,40,2,WHITE);
+    } else {
+        center_text("NO DATA",40,1,ORANGE);
+        center_text("UPDATE ESP",51,1,GRAY);
+    }
+    put_pixel(63,0,wifi ? GREEN : RED);
+}
+static void air_screen(const air_data_t *air, bool wifi)
+{
+    bool valid = air && air->valid && air->us_aqi >= 0;
+    uint16_t c = !valid ? DIM : air->us_aqi <= 50 ? GREEN : air->us_aqi <= 100 ? YELLOW : RED;
+    int i;
+    char tmp[20];
+    center_text("AIR QUALITY",3,1,CYAN);
+    hline(5,13,54,NAVY);
+    for (i=0;i<5;++i) box_fill(9+i*10,38-(i+1)*4,7,(i+1)*4,valid ? c : DIM);
+    if (valid) {
+        (void)snprintf(tmp,sizeof(tmp),"AQI %d",air->us_aqi);
+        center_text(tmp,46,1,c);
+    } else {
+        center_text("AQI N/A",46,1,ORANGE);
+        center_text("NO SENSOR",56,1,GRAY);
+    }
+    put_pixel(63,0,wifi ? GREEN : RED);
+}
+static void message_screen(void)
+{
+    int x;
+    unsigned int span = (unsigned int)strlen(message_text)*6U;
+    unsigned int period = 64U + span;
+    unsigned int offset = period ? frame_number % period : 0U;
+    center_text("MESSAGE",5,1,CYAN);
+    hline(0,16,64,PURPLE);
+    x = 64-(int)offset;
+    text_at(message_text,x,29,1,PINK);
+    hline(0,47,64,PURPLE);
+    center_text("SOVA",53,1,GRAY);
+}
+static void celebration_screen(void)
+{
+    unsigned int i;
+    center_text("HAPPY",5,1,PINK);
+    center_text("BIRTHDAY!",17,1,YELLOW);
+    for (i=0U; i<11U;++i) {
+        int x=(int)((i*17U + frame_number*3U)%64U);
+        int y=31 + (int)((i*11U+frame_number)%32U);
+        sparkle(x,y,(i%3U)==0U ? YELLOW : (i%3U)==1U ? PINK : CYAN);
+    }
+    center_text("CELEBRATE",54,1,GREEN);
+}
+static void sports_screen(void)
+{
+    char tmp[20];
+    center_text("LIVE SCORE",3,1,CYAN);
+    hline(3,13,58,NAVY);
+    if (score_state.valid) {
+        text_at(score_state.home,1,22,1,WHITE);
+        text_at(score_state.away,39,22,1,WHITE);
+        (void)snprintf(tmp,sizeof(tmp),"%d - %d",score_state.home_score,score_state.away_score);
+        center_text(tmp,34,1,YELLOW);
+        center_text(score_state.sport,49,1,CYAN);
+    } else {
+        center_text("NO MATCH",25,1,ORANGE);
+        center_text("WAITING API",45,1,GRAY);
+    }
+}
+static void geometry_screen(void)
+{
+    unsigned int i;
+    static const char *const labels[4] = {"P1", "P2", "P3", "P4"};
+    for (i=0;i<4U;++i) {
+        int x=(i&1U) ? 32 : 0;
+        int y=(i&2U) ? 32 : 0;
+        unsigned int panel = panel_at_position[i];
+        outline(x,y,32,32,(i==0U)?CYAN:(i==1U)?GREEN:(i==2U)?PINK:YELLOW);
+        text_at(labels[panel-1U],x+7,y+11,1,WHITE);
+        /* The corner marker should physically appear at the TOP LEFT of
+         * every panel, including the upside-down ones. */
+        box_fill(x+3,y+3,5,3,WHITE);
+        box_fill(x+3,y+6,2,4,WHITE);
+    }
+    /* These cross at every 32x32 module boundary, testing both axes. */
+    hline(0,32,64,DIM);box_fill(32,0,1,64,DIM);
+}
+
+/* One FT900 framebuffer covers the 64x64 hardware address space.
+ * The software chooses panel slots and compensates for physical rotations. */
+static bool start_controller(void)
+{
+    matrixrgb_t *ctx = &controller;
+    if (!opened) return false;
+    matrixrgb_device_reset(ctx);
+    df_sleep_ms(200U);
+    ctx->communication_error = 0U;
+    matrixrgb_pattern_settings(ctx, PATTERN, 1000U);
+    /* Catch wrong firmware/pattern support before writing out-of-range XY. */
+    if (ctx->communication_error ||
+        ctx->device_pixel.pixel_width != DF64_W ||
+        ctx->device_pixel.pixel_height != DF64_H) goto failed;
+    matrixrgb_set_power(ctx, 1U);
+    if (ctx->communication_error) goto failed;
+    df_sleep_ms(1000U);
+    matrixrgb_set_brightness(ctx, brightness_target);
+    if (ctx->communication_error) goto failed;
+    brightness_applied = brightness_target;
+    matrixrgb_fill_screen(ctx, BLACK);
+    if (ctx->communication_error) goto failed;
+    /* FT900 RAM has been cleared; invalidate all cached host pixels. */
+    memset(shown, 0, sizeof(shown));
+    online = true;
+    df64_ready_timeouts = ctx->ready_timeout_count;
+    return true;
+failed:
+    online = false;
+    df64_ready_timeouts = ctx->ready_timeout_count;
+    return false;
+}
+
+bool df64_init(void)
+{
+    matrixrgb_cfg_t cfg;
+    memset(desired, 0, sizeof(desired));
+    memset(shown, 0, sizeof(shown));
+    opened = false;
+    online = false;
+    initialized = true;
+    night_active = false;
+    schedule_state = -1;
+    brightness_percent = (uint8_t)DF64_BRIGHTNESS_PERCENT;
+    brightness_target = calculate_brightness();
+    pending = false;
+    scan_cursor = 0U;
+    df64_pixels_sent = 0U;
+    df64_ready_timeouts = 0U;
+    df64_recovery_attempts = 0U;
+    df64_failed_x = 0U;
+    df64_failed_y = 0U;
+
+    safe_pacing = false;
+    failures_since_canvas = 0U;
+    matrixrgb_cfg_setup(&cfg);
+    cfg.spi_speed = DF_FAST_SPI_HZ;
+    cfg.pixel_gap_us = DF_FAST_GAP_US;
+    if (matrixrgb_init(&controller, &cfg) != MATRIXRGB_OK) return false;
+    opened = true;
+    return start_controller();
+}
+void df64_set_brightness_percent(uint8_t percent)
+{
+    df_lock();
+    brightness_percent = percent > 100U ? 100U : percent;
+    brightness_target = calculate_brightness();
+    df_unlock();
+}
+uint8_t df64_get_brightness_percent(void) { return brightness_percent; }
+uint8_t df64_get_brightness_level(void) { return brightness_target; }
+
+void df64_set_mode(df64_mode_t mode)
+{
+    df_lock();
+    if ((unsigned int)mode <= (unsigned int)DF64_GEOMETRY) current_mode=mode;
+    df_unlock();
+}
+df64_mode_t df64_get_mode(void)
+{
+    df64_mode_t mode;
+    df_lock();
+    mode = current_mode;
+    df_unlock();
+    return mode;
+}
+void df64_set_message(const char *s)
+{
+    size_t i;
+    if (!s) return;
+    df_lock();
+    for (i=0U; i<sizeof(message_text)-1U && s[i]; ++i)
+        message_text[i] = (s[i]>='a' && s[i]<='z') ? (char)(s[i]-'a'+'A') : s[i];
+    message_text[i]='\0';
+    df_unlock();
+}
+void df64_get_message(char *out, size_t capacity)
+{
+    if (!out || !capacity) return;
+    df_lock();
+    (void)snprintf(out, capacity, "%s", message_text);
+    df_unlock();
+}
+uint32_t df64_frame_period_ms(void)
+{
+    df64_mode_t mode = df64_get_mode();
+    return (mode == DF64_MESSAGE || mode == DF64_CELEBRATION) ?
+           DF64_FAST_FRAME_MS : DF64_FRAME_MS;
+}
+bool df64_safe_pacing(void) { return safe_pacing; }
+void df64_set_score(const df64_score_t *s)
+{
+    df_lock();
+    if (s) {
+        score_state=*s;
+        score_state.home[sizeof(score_state.home)-1U]=0;
+        score_state.away[sizeof(score_state.away)-1U]=0;
+        score_state.sport[sizeof(score_state.sport)-1U]=0;
+    } else memset(&score_state,0,sizeof(score_state));
+    df_unlock();
+}
+bool df64_render(const df64_time_t *t,const weather_data_t *w,
+                 const air_data_t *a,bool wifi)
+{
+    if (!initialized || pending) return false;
+    df_lock();
+    memset(desired,0,sizeof(desired));
+    {
+        int sched = brightness_schedule(t);
+        /* At 21:00 and 07:00 drop any manual brightness, so the schedule
+         * levels apply exactly. The first valid time after boot only sets
+         * the state. */
+        if (sched >= 0 && schedule_state >= 0 && sched != schedule_state)
+            brightness_percent = (uint8_t)DF64_BRIGHTNESS_PERCENT;
+        if (sched >= 0) schedule_state = (int8_t)sched;
+        night_active = (sched == 1);
+    }
+    brightness_target = calculate_brightness();
+    switch(current_mode) {
+        case DF64_WEATHER: weather_screen(w,wifi); break;
+        case DF64_AIR: air_screen(a,wifi); break;
+        case DF64_MESSAGE: message_screen(); break;
+        case DF64_CELEBRATION: celebration_screen(); break;
+        case DF64_SPORTS: sports_screen(); break;
+        case DF64_GEOMETRY: geometry_screen(); break;
+        default: clock_text(t);scene(t,w);footer(t,w,a,wifi);break;
+    }
+    ++frame_number;
+    pending=true;
+    scan_cursor=0U;
+    df_unlock();
+    return true;
+}
+void df64_service(uint16_t max_pixels)
+{
+    uint16_t wrote = 0U;
+    /* Brightness applies to the complete chain with a single command. */
+    if (opened && online && brightness_applied != brightness_target) {
+        controller.communication_error = 0U;
+        matrixrgb_set_brightness(&controller, brightness_target);
+        if (controller.communication_error) {
+            online = false;
+            df64_ready_timeouts = controller.ready_timeout_count;
+            return;
+        }
+        brightness_applied = brightness_target;
+    }
+    if (!pending || !opened) return;
+    while (scan_cursor < CANVAS_PIXELS && wrote < max_pixels) {
+        unsigned int idx = scan_cursor;
+        uint16_t x = (uint16_t)(idx % DF64_W);
+        uint16_t y = (uint16_t)(idx / DF64_W);
+        uint16_t hw_x, hw_y;
+        uint16_t value = desired[idx];
+        if (!online) {
+            ++df64_recovery_attempts;
+            /* Repeated timeouts at the fast pacing: drop to the values
+             * that were proven on the Clicker 4 and stay there. */
+            if (DF_AUTO_SAFE && !safe_pacing && ++failures_since_canvas >= 3U) {
+                safe_pacing = true;
+                matrixrgb_set_pacing(&controller, DF_SAFE_SPI_HZ, DF_SAFE_GAP_US);
+            }
+            /* Never hammer an unresponsive FT900 indefinitely in this pass. */
+            if (!start_controller()) return;
+            /* Reset erased the entire 64x64 hardware screen; resend it. */
+            scan_cursor = 0U;
+            continue;
+        }
+        if (shown[idx] != value) {
+            /* Cache is indexed by logical XY; only the FT900 send XY
+             * changes. Thus dirty tracking and recovery work as before. */
+            controller_xy(x, y, &hw_x, &hw_y);
+            if (matrixrgb_write_pixel(&controller, hw_x, hw_y, value) != MATRIXRGB_OK) {
+                online = false;
+                df64_failed_x = x;
+                df64_failed_y = y;
+                df64_ready_timeouts = controller.ready_timeout_count;
+                return;
+            }
+            shown[idx] = value;
+            ++df64_pixels_sent;
+            ++wrote;
+        }
+        ++scan_cursor;
+    }
+    if (scan_cursor == CANVAS_PIXELS) {
+        pending = false;
+        failures_since_canvas = 0U;
+        ++df64_completed_canvases;
+    }
+}
+bool df64_busy(void) { return pending; }
+
+#ifdef DF64_TEST
+uint16_t df64_test_desired(uint16_t x,uint16_t y)
+{
+    return x<64U && y<64U ? desired[canvas_index(x,y)] : 0U;
+}
+uint16_t df64_test_shown(uint16_t x, uint16_t y)
+{
+    return x < DF64_W && y < DF64_H ? shown[canvas_index(x, y)] : 0U;
+}
+void df64_test_pixel(int x,int y,uint16_t v) {put_pixel(x,y,v);}
+void df64_test_map(uint16_t x, uint16_t y, uint16_t *hw_x, uint16_t *hw_y)
+{
+    if (x < DF64_W && y < DF64_H && hw_x && hw_y)
+        controller_xy(x, y, hw_x, hw_y);
+}
+#endif
