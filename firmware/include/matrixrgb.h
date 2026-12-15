@@ -3,8 +3,14 @@
  *
  * Port of the MikroE Click.MatrixRgb driver (MIT, (C) MikroElektronika)
  * with the fixes the NECTO DigiFrame needed: one 5-byte SPI transfer per
- * pixel, a pause after each pixel, an RDY timeout instead of an endless
- * wait, and SLP held high. Pins come from the devicetree (zephyr,user).
+ * pixel, an RDY timeout instead of an endless wait, and SLP held high.
+ * Pins come from the devicetree (zephyr,user).
+ *
+ * Handshake: RDY is high while the FT900 can take a command. After each
+ * command the driver waits until RDY drops (the FT900 has taken it), then
+ * waits for RDY to rise before the next one. Checking RDY too early, while
+ * it is still high from before, sends the next command into a busy FT900,
+ * which loses bytes and stalls.
  */
 #ifndef SOVA_MATRIXRGB_H
 #define SOVA_MATRIXRGB_H
@@ -36,12 +42,15 @@ typedef struct {
     uint8_t communication_error;   /* set by an RDY timeout */
     uint32_t ready_timeout_count;
     uint32_t spi_hz;
-    uint32_t pixel_gap_us;
+    uint32_t pixel_gap_us;         /* longest wait for RDY to drop */
+    uint32_t busy_seen;            /* commands where RDY dropped */
+    uint32_t busy_missed;          /* commands where it did not, in time */
+    uint32_t busy_max_us;          /* slowest RDY drop seen */
 } matrixrgb_t;
 
 typedef struct {
     uint32_t spi_speed;     /* Hz */
-    uint32_t pixel_gap_us;  /* pause after each pixel command */
+    uint32_t pixel_gap_us;  /* longest wait for RDY to drop after a command */
 } matrixrgb_cfg_t;
 
 void matrixrgb_cfg_setup(matrixrgb_cfg_t *cfg);

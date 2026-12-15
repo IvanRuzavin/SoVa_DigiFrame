@@ -116,6 +116,7 @@ void clock_local(int64_t uptime_ms, df64_time_t *t)
     int64_t utc = clock_utc_now(uptime_ms), local, days, secs;
 
     memset(t, 0, sizeof(*t));
+    t->anim_ms = (uint32_t)uptime_ms;
     if (utc < 0) {
         return;
     }

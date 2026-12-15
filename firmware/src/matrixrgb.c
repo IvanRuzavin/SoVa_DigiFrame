@@ -85,6 +85,38 @@ static uint8_t wait_ready(matrixrgb_t *ctx)
     return 1U;
 }
 
+/* After a command: wait until the FT900 drops RDY, i.e. has taken it.
+ * Bounded by pixel_gap_us; if RDY never drops in that time the command
+ * was quick or missed, and the next wait_ready() still protects it. */
+/* 1: wait for RDY to drop after each command. 0: fixed pause of
+ * pixel_gap_us instead (the NECTO behaviour). A variable, so it can be
+ * flipped from the debugger to compare both on the same firmware. */
+volatile uint8_t matrixrgb_handshake = 1U;
+
+static void wait_taken(matrixrgb_t *ctx)
+{
+    if (!matrixrgb_handshake) {
+        pause_us(ctx->pixel_gap_us);
+        return;
+    }
+    const uint32_t start = k_cycle_get_32();
+    const uint32_t limit = k_us_to_cyc_ceil32(ctx->pixel_gap_us);
+    uint32_t spent;
+
+    while (gpio_pin_get_dt(&pin_rdy) == 1) {
+        if (k_cycle_get_32() - start >= limit) {
+            ++ctx->busy_missed;
+            return;
+        }
+        k_busy_wait(2);
+    }
+    spent = k_cyc_to_us_ceil32(k_cycle_get_32() - start);
+    if (spent > ctx->busy_max_us) {
+        ctx->busy_max_us = spent;
+    }
+    ++ctx->busy_seen;
+}
+
 static void send_command(matrixrgb_t *ctx, uint8_t cmd, uint8_t arg)
 {
     uint8_t tx[2] = { cmd, arg };
@@ -94,7 +126,7 @@ static void send_command(matrixrgb_t *ctx, uint8_t cmd, uint8_t arg)
     cs_select();
     (void)spi_tx(tx, sizeof(tx));
     cs_deselect();
-    k_msleep(1);
+    wait_taken(ctx);
 }
 
 void matrixrgb_cfg_setup(matrixrgb_cfg_t *cfg)
@@ -107,6 +139,9 @@ uint8_t matrixrgb_init(matrixrgb_t *ctx, const matrixrgb_cfg_t *cfg)
 {
     ctx->communication_error = 0U;
     ctx->ready_timeout_count = 0U;
+    ctx->busy_seen = 0U;
+    ctx->busy_missed = 0U;
+    ctx->busy_max_us = 0U;
 
     if (!device_is_ready(spi_dev) || !gpio_is_ready_dt(&pin_cs) ||
         !gpio_is_ready_dt(&pin_rst) || !gpio_is_ready_dt(&pin_slp) ||
@@ -130,7 +165,7 @@ void matrixrgb_set_pacing(matrixrgb_t *ctx, uint32_t spi_hz, uint32_t pixel_gap_
     ctx->spi_hz = spi_hz;
     ctx->pixel_gap_us = pixel_gap_us;
     apply_spi_config(spi_hz);
-    LOG_INF("FT900 pacing: SPI %u Hz, %u us after each pixel",
+    LOG_INF("FT900 pacing: SPI %u Hz, up to %u us for RDY to drop",
             (unsigned)spi_hz, (unsigned)pixel_gap_us);
 }
 
@@ -202,8 +237,7 @@ uint8_t matrixrgb_write_pixel(matrixrgb_t *ctx, uint16_t x, uint16_t y, uint16_t
     cs_select();
     (void)spi_tx(tx, sizeof(tx));
     cs_deselect();
-    /* Let the FT900 drop RDY before the next ready check. */
-    pause_us(ctx->pixel_gap_us);
+    wait_taken(ctx);
     return MATRIXRGB_OK;
 }
 

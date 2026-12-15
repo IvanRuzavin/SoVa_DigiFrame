@@ -30,13 +30,15 @@ int main(void)
     assert(telegram_decode_update(update, "111,825605299", &next, cmd, sizeof(cmd))
            == TG_UPDATE_AUTHORIZED);
     assert(next == 501 && strcmp(cmd, "/message hi there") == 0);
-    /* Someone else's chat: skipped, but the offset still moves on. */
-    next = 0;
-    assert(telegram_decode_update(update, "111", &next, cmd, sizeof(cmd)) == TG_UPDATE_IGNORED);
-    assert(next == 501);
-
     assert(telegram_apply_command(cmd, reply, sizeof(reply)));
     assert(df64_get_mode() == DF64_MESSAGE);
+
+    /* Someone else's chat: skipped, but the offset still moves on, and no
+     * command is left behind in the buffer. */
+    next = 0;
+    assert(telegram_decode_update(update, "111", &next, cmd, sizeof(cmd)) == TG_UPDATE_IGNORED);
+    assert(next == 501 && cmd[0] == '\0');
+
     assert(telegram_apply_command("/weather@SovaBot", reply, sizeof(reply)));
     assert(df64_get_mode() == DF64_WEATHER);
     assert(telegram_apply_command("/brightness 40", reply, sizeof(reply)));

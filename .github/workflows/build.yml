@@ -24,15 +24,23 @@ jobs:
           app-path: sova_digiframe
           toolchains: arm-zephyr-eabi
 
-      - name: Build for EK-RA8D2 (Cortex-M85)
+      - name: Build for EK-RA8D2, single core (Cortex-M85)
         run: |
           cp sova_digiframe/firmware/include/secrets.example.h \
              sova_digiframe/firmware/include/secrets.h
-          west build -b ek_ra8d2/r7ka8d2kflcac/cm85 sova_digiframe/firmware
+          west build -d build-single -b ek_ra8d2/r7ka8d2kflcac/cm85 sova_digiframe/firmware
+
+      - name: Build for EK-RA8D2, dual core (display on M85, network on M33)
+        run: |
+          west build --sysbuild -d build-dual -b ek_ra8d2/r7ka8d2kflcac/cm85 sova_digiframe/firmware
 
       - uses: actions/upload-artifact@v4
         with:
           name: sova-digiframe-ek-ra8d2
           path: |
-            build/zephyr/zephyr.hex
-            build/zephyr/zephyr.elf
+            build-single/zephyr/zephyr.hex
+            build-single/zephyr/zephyr.elf
+            build-dual/firmware/zephyr/zephyr.hex
+            build-dual/firmware/zephyr/zephyr.elf
+            build-dual/net_core/zephyr/zephyr.hex
+            build-dual/net_core/zephyr/zephyr.elf

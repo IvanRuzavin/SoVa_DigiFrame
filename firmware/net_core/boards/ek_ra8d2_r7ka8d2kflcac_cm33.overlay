@@ -1,0 +1,77 @@
+/*
+ * Cortex-M33 devicetree for the dual-core build: the WiFi ESP Click only.
+ * The Matrix RGB Click pins (SPI1, PD01, P811, P110, P003) belong to the
+ * Cortex-M85 and must not be touched here. Shield v101, see the M85 overlay.
+ *
+ *   signal          socket  Arduino  RA8D2      use
+ *   UART RX/TX      1       D0/D1    P808/P809  SCI7 -> WiFi ESP
+ *   RST             1       D2       P011       WiFi ESP reset
+ *   CS              1       D10      P103       WiFi ESP enable (CH_PD)
+ */
+#include "../../boards/ek_ra8d2_ipc.dtsi"
+
+/ {
+	chosen {
+		/* No console: the log goes to the M85 over ipc1. */
+		/delete-property/ zephyr,console;
+		/delete-property/ zephyr,shell-uart;
+		sova,esp-uart = &uart7;
+		zephyr,log-ipc = &ipc1;
+	};
+
+	zephyr,user {
+		esp-rst-gpios = <&ioport0 11 GPIO_ACTIVE_HIGH>;
+		esp-en-gpios = <&ioport1 3 GPIO_ACTIVE_HIGH>;
+	};
+
+	ipc {
+		ipc0: ipc0 {
+			compatible = "zephyr,ipc-icmsg";
+			dcache-alignment = <32>;
+			tx-region = <&ipc0_m33_to_m85>;
+			rx-region = <&ipc0_m85_to_m33>;
+			mboxes = <&mbox0 0>, <&mbox0 0>;
+			mbox-names = "tx", "rx";
+			status = "okay";
+		};
+
+		ipc1: ipc1 {
+			compatible = "zephyr,ipc-icmsg";
+			dcache-alignment = <32>;
+			tx-region = <&ipc1_m33_to_m85>;
+			rx-region = <&ipc1_m85_to_m33>;
+			mboxes = <&mbox1 0>, <&mbox1 0>;
+			mbox-names = "tx", "rx";
+			status = "okay";
+		};
+	};
+};
+
+&uart7 {
+	current-speed = <115200>;
+	status = "okay";
+};
+
+/* The board's M33 defaults that would claim pins or peripherals the M85
+ * or the shield uses: the SCI9 console, PWM1 (P104/P105, P105 is the
+ * Matrix RGB SLP line), IIC1, and the Octo-SPI flash (shares the Arduino
+ * pins; SW4-3 turns it off). */
+&sci9 {
+	status = "disabled";
+};
+
+&uart9 {
+	status = "disabled";
+};
+
+&pwm1 {
+	status = "disabled";
+};
+
+&iic1 {
+	status = "disabled";
+};
+
+&ospi0 {
+	status = "disabled";
+};

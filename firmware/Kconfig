@@ -2,6 +2,14 @@
 
 menu "SoVa DigiFrame"
 
+config DIGIFRAME_DUAL_CORE
+	bool "Network on the Cortex-M33, display on the Cortex-M85"
+	help
+	  Set by the dual-core build (west build --sysbuild, see
+	  sysbuild/firmware.conf); do not set it by hand. This image then only
+	  drives the display and gets the network results and commands from
+	  the Cortex-M33 over IPC. Without it, both run on the Cortex-M85.
+
 config DIGIFRAME_START_MODE
 	int "Screen shown after power-up"
 	range 0 6
@@ -15,25 +23,29 @@ comment "Matrix RGB Click (FT900) pacing"
 
 config DIGIFRAME_MATRIX_SPI_HZ
 	int "SPI clock for the FT900"
-	default 1000000
+	default 100000
 	help
-	  The NECTO build ran at 100 kHz. 1 MHz is ten times faster; if the
-	  FT900 keeps timing out, the firmware drops to the safe values below
-	  by itself (DIGIFRAME_AUTO_SAFE_PACING).
+	  100 kHz, as in the NECTO build. Through the Click Shield v101 (its
+	  TXS0108 level shifters) 1 MHz reached the FT900 garbled: it took
+	  every command and the panels stayed dark. The SPI clock is not the
+	  limit anyway: the FT900 needs about 2 ms per pixel, and a 5-byte
+	  pixel takes 0.4 ms at 100 kHz.
 
 config DIGIFRAME_PIXEL_GAP_US
-	int "Pause after each pixel command, in microseconds"
-	default 1000
+	int "Longest wait for the FT900 to take a command, in microseconds"
+	default 10000
 	help
-	  Gives the FT900 time to drop RDY before the next pixel. The NECTO
-	  build used 10 ms, which made a full 64x64 redraw take ~41 s.
+	  After each command the driver waits until the FT900 drops RDY, which
+	  says it has taken the command, then for RDY to rise again. This is
+	  only the upper bound of the first wait; normally RDY drops much
+	  sooner. The NECTO build always paused 10 ms after each pixel.
 
 config DIGIFRAME_SAFE_SPI_HZ
 	int "Fallback SPI clock (known good on Clicker 4)"
 	default 100000
 
 config DIGIFRAME_SAFE_PIXEL_GAP_US
-	int "Fallback pixel pause (known good on Clicker 4)"
+	int "Fallback longest wait for RDY to drop (known good on Clicker 4)"
 	default 10000
 
 config DIGIFRAME_AUTO_SAFE_PACING
@@ -41,11 +53,13 @@ config DIGIFRAME_AUTO_SAFE_PACING
 	default y
 
 config DIGIFRAME_FRAME_MS
-	int "Render period of the clock screen, in milliseconds"
-	default 500
+	int "Shortest render period of the clock screen, in milliseconds"
+	default 40
 	help
-	  The owl, stars and rain advance every few frames, so this also sets
-	  the speed of the ambient animation.
+	  A new frame is drawn when the previous one has gone out to the FT900
+	  and at least this long has passed. Only changed pixels are sent. The
+	  owl, stars and rain follow the time (periods in app_config.h), not
+	  the frame count, so this does not change their speed.
 
 config DIGIFRAME_FAST_FRAME_MS
 	int "Render period of the scrolling screens, in milliseconds"

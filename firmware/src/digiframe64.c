@@ -21,7 +21,7 @@
 #define DF64_FAST_FRAME_MS CONFIG_DIGIFRAME_FAST_FRAME_MS
 K_MUTEX_DEFINE(df64_state_lock);
 #else
-#define DF64_FRAME_MS      500U
+#define DF64_FRAME_MS      40U
 #define DF64_FAST_FRAME_MS 120U
 #endif
 /* The FT900 firmware's 4-square arrangement for four 6mm 32x32 panels. */
@@ -95,6 +95,7 @@ static bool initialized = false;
 static bool pending = false;
 static unsigned int scan_cursor = 0U;
 static uint32_t frame_number = 0U;
+static uint32_t anim_now = 0U;   /* ms since boot, set by df64_render() */
 static df64_mode_t current_mode = DF64_CLOCK;
 static char message_text[DF64_MESSAGE_MAX + 1U] = "HELLO FROM SOVA!";
 static bool safe_pacing = false;
@@ -306,12 +307,12 @@ static void sky_cloud(int x, int y, uint16_t c)
     sprite(rows, 6, x, y, pal, 2);
 }
 /* Round sun in a 12x12 box at (x,y): disc r=4 with orange rim; the
- * short rays alternate between straight and diagonal every few frames. */
-static unsigned int slow_anim(unsigned int frames);
+ * short rays alternate between straight and diagonal. */
+static unsigned int anim_step(uint32_t period_ms);
 static void sun_icon(int x, int y)
 {
     int cx = x + 6, cy = y + 5, dx, dy;
-    bool diag = (slow_anim(DF64_STAR_TWINKLE_FRAMES) & 1U) != 0U;
+    bool diag = (anim_step(DF64_SUN_STEP_MS) & 1U) != 0U;
     for (dy = -4; dy <= 4; ++dy)
         for (dx = -4; dx <= 4; ++dx) {
             int d = dx*dx + dy*dy;
@@ -325,16 +326,19 @@ static void sun_icon(int x, int y)
         put_pixel(cx-5, cy+5, ORANGE); put_pixel(cx+5, cy+5, ORANGE);
     }
 }
-/* The FT900 controller is not a DMA HUB75 scan engine. Slow decorative
- * motion is quantized to a few pixels per completed frame to preserve RDY. */
-static unsigned int slow_anim(unsigned int frames)
+/* Animation clock: which step of a `period_ms` loop it is now. Time
+ * based, so the loops keep their speed however fast frames go out. */
+static uint32_t anim_ms(void)
 {
 #if DF64_ENABLE_AMBIENT_MOTION
-    return frame_number / frames;
+    return anim_now;
 #else
-    (void)frames;
     return 0U;
 #endif
+}
+static unsigned int anim_step(uint32_t period_ms)
+{
+    return (unsigned int)(anim_ms() / period_ms);
 }
 
 /* ---- Brown owl on a branch (left side of the scene, x=0..31) ----------
@@ -385,14 +389,18 @@ static void draw_owl(int x, int y, bool night, bool umbrella)
         "..DDBBBBBBBBDD..",
         "...DD.O..O.DD...",
     };
-    unsigned int beat = slow_anim(DF64_CAT_MOTION_FRAMES) % 8U;
+    static const signed char gaze[6] = { 0, -1, -1, 0, 1, 1 };
     int look = 0, hx;
     bool blink;
     if (night) {
-        /* centre, left, left, centre, right, right, centre, blink */
-        look = (beat==1U||beat==2U) ? -1 : (beat==4U||beat==5U) ? 1 : 0;
-        blink = (beat == 7U);
-    } else blink = (beat == 3U);
+        /* Looks centre, left, centre, right; blinks every few seconds. */
+        look = gaze[anim_step(DF64_OWL_LOOK_MS) % 6U];
+        blink = (anim_ms() % DF64_OWL_BLINK_EVERY_MS) < DF64_OWL_BLINK_MS;
+    } else {
+        /* Sleepy by day: a slower, longer blink. */
+        blink = (anim_ms() % (2U * DF64_OWL_BLINK_EVERY_MS)) <
+                2U * DF64_OWL_BLINK_MS;
+    }
     hx = x + 1 + look;                            /* head turns by 1 px */
 
     /* Branch with a twig and leaves; talons grip it. */
@@ -572,14 +580,18 @@ static void twinkling_stars(void)
 {
     static const signed char st[7][2] = {
         {34,22},{41,31},{29,34},{59,39},{37,40},{61,22},{26,25} };
-    unsigned int beat = slow_anim(DF64_STAR_TWINKLE_FRAMES), i;
+    unsigned int beat = anim_step(DF64_STAR_STEP_MS), i;
+    /* Each star brightens once per 8 steps, the stars out of step with
+     * each other, so some star is always twinkling. */
     for (i = 0; i < 7U; ++i) {
-        uint16_t c = ((beat + i) % 3U) == 0U ? WHITE : ((i & 1U) ? STAR_DIM : GRAY);
+        unsigned int p = (beat + i * 5U) % 8U;
+        uint16_t c = p == 0U ? WHITE : (p == 1U || p == 7U) ? STAR_DIM :
+                     ((i & 1U) ? STAR_DIM : GRAY);
         put_pixel(st[i][0], st[i][1], c);
     }
-    /* One star at a time flashes a small cross. */
+    /* One star at a time flashes a small cross, two steps each. */
     {
-        unsigned int j = beat % 7U;
+        unsigned int j = (beat / 2U) % 7U;
         int x = st[j][0], y = st[j][1];
         put_pixel(x-1, y, STAR_DIM); put_pixel(x+1, y, STAR_DIM);
         put_pixel(x, y-1, STAR_DIM); put_pixel(x, y+1, STAR_DIM);
@@ -587,12 +599,14 @@ static void twinkling_stars(void)
 }
 static void rain_drops(bool snow)
 {
-    unsigned int i, beat = slow_anim(DF64_RAIN_MOTION_FRAMES) % 4U;
+    unsigned int i, beat = anim_step(snow ? DF64_SNOW_STEP_MS : DF64_RAIN_STEP_MS);
+    /* Every drop falls one pixel per step through a 13-pixel band and
+     * starts again at the top; snowflakes also sway left and right. */
     for (i = 0; i < 7U; ++i) {
         int x = 33 + (int)i * 4;
-        int y = 30 + (int)((i*5U + beat*3U) % 13U);
+        int y = 30 + (int)((i*5U + beat) % 13U);
         if (snow) {
-            put_pixel(x + (int)((beat + i) & 1U), y, WHITE);
+            put_pixel(x + (int)(((beat / 2U) + i) & 1U), y, WHITE);
         } else {
             put_pixel(x, y, RAIN_BLUE);           /* short slanted streak */
             put_pixel(x-1, y+1, DARK_BLUE);
@@ -902,6 +916,7 @@ bool df64_render(const df64_time_t *t,const weather_data_t *w,
 {
     if (!initialized || pending) return false;
     df_lock();
+    anim_now = t ? t->anim_ms : 0U;
     memset(desired,0,sizeof(desired));
     {
         int sched = brightness_schedule(t);

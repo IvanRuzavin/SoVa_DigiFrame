@@ -31,7 +31,9 @@ static void uart_isr(const struct device *dev, void *user_data)
     uint8_t chunk[64];
     ARG_UNUSED(user_data);
 
-    while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
+    /* uart_irq_update() returns void since Zephyr 4.x. */
+    uart_irq_update(dev);
+    while (uart_irq_is_pending(dev)) {
         if (!uart_irq_rx_ready(dev)) {
             break;
         }

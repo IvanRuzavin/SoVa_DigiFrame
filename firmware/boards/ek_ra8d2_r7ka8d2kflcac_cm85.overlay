@@ -1,23 +1,31 @@
 /*
- * EK-RA8D2 + MikroE Arduino UNO Click Shield (MIKROE-1581)
+ * EK-RA8D2 + MikroE Click Shield for Arduino UNO v101 (TXS0108 level
+ * shifters, one VIO switch per socket: set both to 3V3).
  *
- *   Shield socket 1: Matrix RGB Click (FT900, SPI)
- *   Shield socket 2: WiFi ESP Click   (ESP-WROOM-02, UART)
+ *   Shield socket 1: WiFi ESP Click   (ESP-WROOM-02, UART)
+ *   Shield socket 2: Matrix RGB Click (FT900, SPI)
  *
- * Arduino pins from the EK-RA8D2 v1 user's manual, Table 20, and socket
- * wiring from Zephyr's arduino_uno_click shield:
+ * Socket 1 is the only socket whose UART is on D0/D1 (SCI7). Socket 2's
+ * UART is on D4/D5, so the ESP goes in socket 1 and the display, which
+ * needs only SPI and GPIOs, in socket 2.
  *
- *   signal          shield  Arduino  RA8D2  use
- *   SPI SCK         1+2     D13      P102   RSPCKB (SPI1)
- *   SPI MISO        1+2     D12      P100   MISOB  (SPI1)
- *   SPI MOSI        1+2     D11      P101   MOSIB  (SPI1)
- *   CS              1       D10      P103   Matrix RGB CS (GPIO, not SSL)
- *   RST             1       A3       P004   Matrix RGB reset
- *   PWM             1       D6       P105   Matrix RGB SLP (keep high)
- *   INT             1       D2       P011   Matrix RGB RDY
- *   UART RX/TX      1+2     D0/D1    P808/P809  SCI7 -> WiFi ESP
- *   RST             2       A2       P003   WiFi ESP reset
- *   CS              2       D9       P110   WiFi ESP enable (CH_PD)
+ * Arduino pins from the EK-RA8D2 v1 user's manual, Table 20; socket
+ * wiring from the v101 shield schematic:
+ *
+ *   signal          socket  Arduino  RA8D2      use
+ *   SPI SCK         1+2     D13      P102       RSPCKB (SPI1)
+ *   SPI MISO        1+2     D12      P100       MISOB  (SPI1)
+ *   SPI MOSI        1+2     D11      P101       MOSIB  (SPI1)
+ *   CS              2       D8       PD01       Matrix RGB CS (GPIO)
+ *   RST             2       D3       P811       Matrix RGB reset
+ *   PWM             2       D9       P110       Matrix RGB SLP (keep high)
+ *   INT             2       A2       P003       Matrix RGB RDY
+ *   UART RX/TX      1       D0/D1    P808/P809  SCI7 -> WiFi ESP
+ *   RST             1       D2       P011       WiFi ESP reset
+ *   CS              1       D10      P103       WiFi ESP enable (CH_PD)
+ *
+ * The older shield (MIKROE-1581, Zephyr's arduino_uno_click) is wired
+ * differently and is not supported by this overlay.
  *
  * Board switches: SW4-3 ON (Octo-SPI off) and SW4-4 ON (Arduino and
  * mikroBUS on). The Arduino pins are shared with the Octo-SPI flash, so
@@ -31,12 +39,12 @@
 	};
 
 	zephyr,user {
-		matrix-cs-gpios = <&ioport1 3 GPIO_ACTIVE_LOW>;
-		matrix-rst-gpios = <&ioport0 4 GPIO_ACTIVE_HIGH>;
-		matrix-slp-gpios = <&ioport1 5 GPIO_ACTIVE_HIGH>;
-		matrix-rdy-gpios = <&ioport0 11 GPIO_ACTIVE_HIGH>;
-		esp-rst-gpios = <&ioport0 3 GPIO_ACTIVE_HIGH>;
-		esp-en-gpios = <&ioport1 10 GPIO_ACTIVE_HIGH>;
+		matrix-cs-gpios = <&ioportd 1 GPIO_ACTIVE_LOW>;
+		matrix-rst-gpios = <&ioport8 11 GPIO_ACTIVE_HIGH>;
+		matrix-slp-gpios = <&ioport1 10 GPIO_ACTIVE_HIGH>;
+		matrix-rdy-gpios = <&ioport0 3 GPIO_ACTIVE_HIGH>;
+		esp-rst-gpios = <&ioport0 11 GPIO_ACTIVE_HIGH>;
+		esp-en-gpios = <&ioport1 3 GPIO_ACTIVE_HIGH>;
 	};
 };
 

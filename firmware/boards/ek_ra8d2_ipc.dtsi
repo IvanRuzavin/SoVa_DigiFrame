@@ -1,0 +1,59 @@
+/*
+ * Dual-core build: what the Cortex-M85 and the Cortex-M33 share.
+ * Included by sysbuild/firmware.overlay (M85) and
+ * net_core/boards/ek_ra8d2_r7ka8d2kflcac_cm33.overlay (M33), so both see
+ * the same addresses.
+ *
+ * The last 16 KB of the M33's SRAM (sram1) hold four 4 KB IPC buffers:
+ *
+ *   0x2219c000  ipc0  M85 -> M33   screen state
+ *   0x2219d000  ipc0  M33 -> M85   network results and screen commands
+ *   0x2219e000  ipc1  M85 -> M33   log link control
+ *   0x2219f000  ipc1  M33 -> M85   the M33's log messages
+ *
+ * The M85 runs without data cache (CONFIG_DCACHE is off on this board),
+ * so the buffers need no cache maintenance.
+ *
+ * Each IPC instance signals through its own mailbox: ipc0 uses mbox0,
+ * ipc1 uses mbox1. Interrupt slots 94 and 95 are free on both cores.
+ */
+
+/ {
+	soc {
+		reserved-memory {
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			ipc0_m85_to_m33: memory@2219c000 {
+				reg = <0x2219c000 0x1000>;
+			};
+
+			ipc0_m33_to_m85: memory@2219d000 {
+				reg = <0x2219d000 0x1000>;
+			};
+
+			ipc1_m85_to_m33: memory@2219e000 {
+				reg = <0x2219e000 0x1000>;
+			};
+
+			ipc1_m33_to_m85: memory@2219f000 {
+				reg = <0x2219f000 0x1000>;
+			};
+		};
+	};
+};
+
+/* The M33 keeps the first 624 KB of sram1; the IPC buffers follow. */
+&sram1 {
+	reg = <0x22100000 DT_SIZE_K(624)>;
+};
+
+&mbox0 {
+	interrupts = <94 1>;
+	status = "okay";
+};
+
+&mbox1 {
+	interrupts = <95 1>;
+	status = "okay";
+};

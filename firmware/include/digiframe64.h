@@ -9,7 +9,7 @@
 #define DF64_W 64U
 #define DF64_H 64U
 #define DF64_PANEL_COUNT 4U       /* Four physical LED panels. */
-#define DF64_CONTROLLER_COUNT 1U  /* One FT900 Matrix RGB Click (shield socket 1). */
+#define DF64_CONTROLLER_COUNT 1U  /* One FT900 Matrix RGB Click (shield socket 2). */
 
 /* One 64x64 logical image, four physical 32x32 panels and one FT900.
  * Each panel's position and rotation are configured in app_config.h.
@@ -27,6 +27,9 @@ typedef struct {
     bool valid;
     int year, month, day, weekday;
     int hour, minute, second;
+    /* Milliseconds since boot. Drives the decorative animation, so it
+     * runs at a steady speed and also before the time is known. */
+    uint32_t anim_ms;
 } df64_time_t;
 
 typedef struct {

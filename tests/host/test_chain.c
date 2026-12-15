@@ -185,7 +185,7 @@ int main(void)
         assert(df64_get_mode() == DF64_WEATHER);
         df64_set_mode((df64_mode_t)42);
         assert(df64_get_mode() == DF64_WEATHER);
-        assert(df64_frame_period_ms() == 500U);
+        assert(df64_frame_period_ms() == 40U);
         df64_set_mode(DF64_MESSAGE);
         assert(df64_frame_period_ms() == 120U);
     }
@@ -213,6 +213,25 @@ int main(void)
         assert(df64_render(&c,NULL,NULL,false)); drain();
         assert(df64_get_brightness_level()==DF64_DAY_BRIGHTNESS);
     }
-    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, RDY recovery (%d SPI pixels)\n",write_calls);
+    /* Ambient animation follows the animation clock, not the frame count:
+     * redrawing at the same moment sends nothing, a later moment (owl
+     * blink over) changes a few pixels only. */
+    {
+        df64_time_t c={0};
+        int before, step;
+        c.valid=true; c.year=2026; c.month=12; c.day=14;
+        c.hour=23; c.minute=0;
+        df64_set_mode(DF64_CLOCK);
+        c.anim_ms=DF64_OWL_BLINK_MS+10U;         /* eyes open */
+        assert(df64_render(&c,NULL,NULL,false)); drain();
+        before=write_calls;
+        assert(df64_render(&c,NULL,NULL,false)); drain();
+        assert(write_calls==before);
+        c.anim_ms=0U;                            /* mid-blink */
+        assert(df64_render(&c,NULL,NULL,false)); drain();
+        step=write_calls-before;
+        assert(step>0 && step<64);
+    }
+    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, time-based animation, RDY recovery (%d SPI pixels)\n",write_calls);
     return 0;
 }

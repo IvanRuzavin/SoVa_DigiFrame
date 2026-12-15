@@ -1,0 +1,48 @@
+/*
+ * Cortex-M85 devicetree for the dual-core build (west build --sysbuild).
+ * Sysbuild uses this file instead of boards/<board>.overlay, so it starts
+ * from the single-core overlay and then hands the WiFi ESP Click to the
+ * Cortex-M33.
+ */
+#include "../boards/ek_ra8d2_r7ka8d2kflcac_cm85.overlay"
+#include "../boards/ek_ra8d2_ipc.dtsi"
+
+/ {
+	chosen {
+		/delete-property/ sova,esp-uart;
+		zephyr,log-ipc = &ipc1;
+	};
+
+	ipc {
+		/* Network results and screen commands. */
+		ipc0: ipc0 {
+			compatible = "zephyr,ipc-icmsg";
+			dcache-alignment = <32>;
+			tx-region = <&ipc0_m85_to_m33>;
+			rx-region = <&ipc0_m33_to_m85>;
+			mboxes = <&mbox0 0>, <&mbox0 0>;
+			mbox-names = "rx", "tx";
+			status = "okay";
+		};
+
+		/* The M33's log (Zephyr multi-domain logging). */
+		ipc1: ipc1 {
+			compatible = "zephyr,ipc-icmsg";
+			dcache-alignment = <32>;
+			tx-region = <&ipc1_m85_to_m33>;
+			rx-region = <&ipc1_m33_to_m85>;
+			mboxes = <&mbox1 0>, <&mbox1 0>;
+			mbox-names = "rx", "tx";
+			status = "okay";
+		};
+	};
+};
+
+/* UART7 (ESP) belongs to the Cortex-M33 now. */
+&sci7 {
+	status = "disabled";
+};
+
+&uart7 {
+	status = "disabled";
+};

@@ -139,24 +139,43 @@
 #error "FT900 brightness must be 0..255"
 #endif
 
-/* Slow ambient dynamics are throttled by completed framebuffer renders.
- * Each step changes only a few LEDs; 0 disables decorative animation.
- * Larger frame divisors = less SPI traffic. These are frames, not ms.
+/* Ambient animation of the clock scene, in milliseconds. It loops all the
+ * time and follows the clock (time since boot), not the number of frames
+ * sent, so it keeps its speed; if the FT900 falls behind, a step is
+ * skipped rather than slowed down. Each step changes only a few LEDs:
+ * the FT900 takes a few hundred pixels a second. 0 = no ambient animation.
  */
 #ifndef DF64_ENABLE_AMBIENT_MOTION
 #define DF64_ENABLE_AMBIENT_MOTION 1
 #endif
-#ifndef DF64_CAT_MOTION_FRAMES
-#define DF64_CAT_MOTION_FRAMES 8U
+#ifndef DF64_OWL_LOOK_MS
+#define DF64_OWL_LOOK_MS 1400U        /* owl turns its head (night) */
 #endif
-#ifndef DF64_STAR_TWINKLE_FRAMES
-#define DF64_STAR_TWINKLE_FRAMES 12U
+#ifndef DF64_OWL_BLINK_EVERY_MS
+#define DF64_OWL_BLINK_EVERY_MS 4200U /* one blink this often */
 #endif
-#ifndef DF64_RAIN_MOTION_FRAMES
-#define DF64_RAIN_MOTION_FRAMES 10U
+#ifndef DF64_OWL_BLINK_MS
+#define DF64_OWL_BLINK_MS 200U        /* eyes closed this long */
 #endif
-#if DF64_CAT_MOTION_FRAMES == 0 || DF64_STAR_TWINKLE_FRAMES == 0 || DF64_RAIN_MOTION_FRAMES == 0
-#error "Ambient motion frame divisors must be nonzero"
+#ifndef DF64_STAR_STEP_MS
+#define DF64_STAR_STEP_MS 300U        /* stars twinkle one after another */
+#endif
+#ifndef DF64_RAIN_STEP_MS
+#define DF64_RAIN_STEP_MS 140U        /* rain falls one pixel per step */
+#endif
+#ifndef DF64_SNOW_STEP_MS
+#define DF64_SNOW_STEP_MS 300U        /* snow drifts down more slowly */
+#endif
+#ifndef DF64_SUN_STEP_MS
+#define DF64_SUN_STEP_MS 800U         /* sun rays: straight / diagonal */
+#endif
+#if DF64_OWL_LOOK_MS == 0 || DF64_OWL_BLINK_EVERY_MS == 0 || \
+    DF64_STAR_STEP_MS == 0 || DF64_RAIN_STEP_MS == 0 || \
+    DF64_SNOW_STEP_MS == 0 || DF64_SUN_STEP_MS == 0
+#error "Ambient animation periods must be nonzero"
+#endif
+#if DF64_OWL_BLINK_MS >= DF64_OWL_BLINK_EVERY_MS
+#error "DF64_OWL_BLINK_MS must be shorter than DF64_OWL_BLINK_EVERY_MS"
 #endif
 
 /* Wi-Fi, Telegram and Firebase credentials live in secrets.h (git-ignored).
