@@ -1,2 +1,4 @@
 # Shell scripts must keep LF, even in a Windows checkout, or bash fails on them.
 *.sh text eol=lf
+# Batch files need CRLF.
+*.bat text eol=crlf
