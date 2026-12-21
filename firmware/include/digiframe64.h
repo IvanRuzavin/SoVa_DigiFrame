@@ -20,8 +20,18 @@
  * are remapped; the renderer maintains ordinary 64x64 logical XY. */
 typedef enum {
     DF64_CLOCK = 0, DF64_WEATHER, DF64_AIR,
-    DF64_MESSAGE, DF64_CELEBRATION, DF64_SPORTS, DF64_GEOMETRY
+    DF64_MESSAGE, DF64_CELEBRATION, DF64_PICTURE, DF64_GEOMETRY
 } df64_mode_t;
+
+/* Pictures for DF64_PICTURE (the number is what Telegram and the app send). */
+typedef enum {
+    DF64_PIC_HEART = 0,   /* a beating heart */
+    DF64_PIC_OWLS,        /* two owls on a branch, a heart above them */
+    DF64_PIC_FLOWERS,     /* flowers, a butterfly and the sun */
+    DF64_PIC_RAINBOW,     /* a rainbow between two clouds */
+    DF64_PIC_STARS,       /* moon, twinkling stars, a shooting star */
+    DF64_PICTURE_COUNT
+} df64_picture_t;
 
 typedef struct {
     bool valid;
@@ -32,14 +42,6 @@ typedef struct {
     uint32_t anim_ms;
 } df64_time_t;
 
-typedef struct {
-    bool valid;
-    char home[5];
-    char away[5];
-    int home_score, away_score;
-    char sport[9];
-} df64_score_t;
-
 #define DF64_MESSAGE_MAX 64U
 
 /* Thread safe: the network thread (Telegram, SoVa app) calls these while
@@ -48,10 +50,21 @@ void df64_set_mode(df64_mode_t mode);
 df64_mode_t df64_get_mode(void);
 void df64_set_message(const char *message);
 void df64_get_message(char *out, size_t capacity);
-void df64_set_score(const df64_score_t *score);
+void df64_set_picture(df64_picture_t picture);   /* out of range: ignored */
+df64_picture_t df64_get_picture(void);
+/* Lower-case name ("heart", "owls", ...), NULL when out of range. Inline,
+ * so the network core (which has no renderer) can use it too. */
+static inline const char *df64_picture_name(df64_picture_t picture)
+{
+    static const char *const names[DF64_PICTURE_COUNT] = {
+        "heart", "owls", "flowers", "rainbow", "stars"
+    };
+    return (unsigned int)picture < (unsigned int)DF64_PICTURE_COUNT ?
+           names[picture] : NULL;
+}
 
-/* How often the current screen should be re-rendered (ms): scrolling
- * screens move every frame, the clock scene only every few frames. */
+/* How often the current screen should be re-rendered (ms): the
+ * celebration screen moves every frame, the others follow the time. */
 uint32_t df64_frame_period_ms(void);
 /* True after repeated FT900 timeouts made the driver fall back to the
  * slow (Clicker 4) SPI pacing. */

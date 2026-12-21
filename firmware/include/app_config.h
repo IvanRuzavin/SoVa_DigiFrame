@@ -177,6 +177,41 @@
 #if DF64_OWL_BLINK_MS >= DF64_OWL_BLINK_EVERY_MS
 #error "DF64_OWL_BLINK_MS must be shorter than DF64_OWL_BLINK_EVERY_MS"
 #endif
+#ifndef DF64_ZZZ_STEP_MS
+#define DF64_ZZZ_STEP_MS 900U         /* sleeping owl: one more "z" a step */
+#endif
+#ifndef DF64_HEART_BEAT_MS
+#define DF64_HEART_BEAT_MS 1500U      /* picture mode: one heartbeat */
+#endif
+#ifndef DF64_BUTTERFLY_STEP_MS
+#define DF64_BUTTERFLY_STEP_MS 500U   /* picture mode: wings flap, moves on */
+#endif
+#ifndef DF64_METEOR_STEP_MS
+#define DF64_METEOR_STEP_MS 120U      /* picture mode: shooting star */
+#endif
+#if DF64_ZZZ_STEP_MS == 0 || DF64_HEART_BEAT_MS < 4U || \
+    DF64_BUTTERFLY_STEP_MS == 0 || DF64_METEOR_STEP_MS == 0
+#error "Picture and sleep animation periods must be nonzero"
+#endif
+
+/* The owl's evening, Belgrade time: from DF64_SLEEP_START_MIN (22:00) to
+ * DF64_SLEEP_END_MIN (07:00) it lies down on the branch in a nightcap and
+ * snores (Zzz). The window may cross midnight. */
+#ifndef DF64_SLEEP_START_MIN
+#define DF64_SLEEP_START_MIN (22U * 60U)  /* 22:00 */
+#endif
+#ifndef DF64_SLEEP_END_MIN
+#define DF64_SLEEP_END_MIN (7U * 60U)     /* 07:00 */
+#endif
+#if DF64_SLEEP_START_MIN >= 1440U || DF64_SLEEP_END_MIN >= 1440U
+#error "DF64_SLEEP_START_MIN and DF64_SLEEP_END_MIN must be before 24:00"
+#endif
+
+/* The owl wears a scarf while it is colder than this outside, in tenths
+ * of a degree Celsius (50 = 5.0 C). */
+#ifndef DF64_SCARF_BELOW_X10
+#define DF64_SCARF_BELOW_X10 50
+#endif
 
 /* Wi-Fi, Telegram and Firebase credentials live in secrets.h (git-ignored).
  * Network features are switched on and off in Kconfig (prj.conf). */

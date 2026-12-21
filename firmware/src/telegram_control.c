@@ -234,7 +234,7 @@ static bool mode_set(df64_mode_t mode, const char *label,
 }
 static bool mode_from_name(const char *name, df64_mode_t *mode)
 {
-    static const char *names[]={"clock","weather","air","message","birthday","sports","geometry"};
+    static const char *names[]={"clock","weather","air","message","birthday","picture","geometry"};
     int i;
     if (strlen(name)==1U && name[0]>='0' && name[0]<='6') {
         *mode=(df64_mode_t)(name[0]-'0');
@@ -246,12 +246,41 @@ static bool mode_from_name(const char *name, df64_mode_t *mode)
     }
     return false;
 }
+/* "heart", "owls", ... or its number; empty = the next picture. */
+static bool picture_from_name(const char *name, df64_picture_t *picture)
+{
+    int i;
+    if (!*name) {
+        *picture=(df64_picture_t)(((int)df64_get_picture()+1)%DF64_PICTURE_COUNT);
+        return true;
+    }
+    if (strlen(name)==1U && name[0]>='0' && name[0]<'0'+DF64_PICTURE_COUNT) {
+        *picture=(df64_picture_t)(name[0]-'0');
+        return true;
+    }
+    for (i=0;i<DF64_PICTURE_COUNT;++i)
+        if (strcmp(name,df64_picture_name((df64_picture_t)i))==0) {
+            *picture=(df64_picture_t)i;
+            return true;
+        }
+    return false;
+}
+static bool picture_set(df64_picture_t picture, char *reply, size_t reply_cap)
+{
+    char result[48];
+    df64_set_picture(picture);
+    df64_set_mode(DF64_PICTURE);
+    (void)snprintf(result,sizeof(result),"Picture: %s",df64_picture_name(picture));
+    reply_set(reply,reply_cap,result);
+    return true;
+}
 bool telegram_apply_command(const char *command, char *reply, size_t reply_cap)
 {
     char cmd[32];
     size_t n=0;
     const char *s=command;
     df64_mode_t mode;
+    df64_picture_t picture;
     if (!s) return false;
     while (*s==' ') ++s;
     while (*s && *s!=' ' && n+1U<sizeof(cmd)) cmd[n++]=*s++;
@@ -263,7 +292,12 @@ bool telegram_apply_command(const char *command, char *reply, size_t reply_cap)
     if (strcmp(cmd,"/weather")==0) return mode_set(DF64_WEATHER,"Weather mode",reply,reply_cap);
     if (strcmp(cmd,"/air")==0) return mode_set(DF64_AIR,"Air quality mode",reply,reply_cap);
     if (strcmp(cmd,"/birthday")==0) return mode_set(DF64_CELEBRATION,"Birthday mode",reply,reply_cap);
-    if (strcmp(cmd,"/sports")==0) return mode_set(DF64_SPORTS,"Sports mode",reply,reply_cap);
+    if (strcmp(cmd,"/heart")==0) return picture_set(DF64_PIC_HEART,reply,reply_cap);
+    if (strcmp(cmd,"/picture")==0) {
+        if (picture_from_name(s,&picture)) return picture_set(picture,reply,reply_cap);
+        reply_set(reply,reply_cap,"Usage: /picture heart|owls|flowers|rainbow|stars");
+        return false;
+    }
     if (strcmp(cmd,"/geometry")==0) return mode_set(DF64_GEOMETRY,"Panel geometry mode",reply,reply_cap);
     if (strcmp(cmd,"/message")==0) {
         if (!*s) {reply_set(reply,reply_cap,"Usage: /message YOUR TEXT");return false;}
@@ -295,7 +329,7 @@ bool telegram_apply_command(const char *command, char *reply, size_t reply_cap)
     if (strcmp(cmd,"/mode")==0 && mode_from_name(s,&mode))
         return mode_set(mode,"Mode changed",reply,reply_cap);
     if (strcmp(cmd,"/help")==0 || strcmp(cmd,"/start")==0) {
-        reply_set(reply,reply_cap,"/clock /weather /air /birthday /sports /message TEXT /mode 0..6 /brightness 0..100");
+        reply_set(reply,reply_cap,"/clock /weather /air /birthday /picture NAME /heart /message TEXT /mode 0..6 /brightness 0..100");
         return true;
     }
     reply_set(reply,reply_cap,"Unknown command. Try /help");

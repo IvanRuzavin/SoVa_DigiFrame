@@ -87,6 +87,142 @@ static void drain(void)
     }
 }
 
+static unsigned int count_color(uint16_t color, int x0, int y0, int x1, int y1)
+{
+    unsigned int n=0U;
+    for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x)
+        if (df64_test_desired((uint16_t)x,(uint16_t)y)==color) ++n;
+    return n;
+}
+static void render_drained(const df64_time_t *c, const weather_data_t *w)
+{
+    assert(df64_render(c,w,NULL,false));
+    drain();
+}
+/* Bedtime 22:00..07:00: the owl lies down in a nightcap (blue, 0x349F)
+ * and the z's (cyan, 0x7E7F) rise one by one. Below 5 C it wears the
+ * red scarf (0xE8E4). */
+static void test_owl_moods(void)
+{
+    df64_time_t c={0};
+    weather_data_t w;
+    int before;
+    memset(&w,0,sizeof(w));
+    w.valid=true; w.temperature_x10=120; w.weather_code=0;
+    w.cloud_cover=0;
+    c.valid=true; c.year=2026; c.month=12; c.day=14;
+    df64_set_mode(DF64_CLOCK);
+
+    c.hour=21; c.minute=59;
+    render_drained(&c,&w);
+    assert(count_color(0x349FU,0,20,31,44)==0U);       /* no nightcap */
+    assert(count_color(0xE8E4U,0,20,31,46)==0U);       /* 12 C: no scarf */
+
+    c.hour=22; c.minute=0; c.anim_ms=0U;               /* asleep, one z */
+    render_drained(&c,&w);
+    assert(count_color(0x349FU,0,20,31,44)>20U);
+    {
+        unsigned int z1=count_color(0x7E7FU,0,18,40,44);
+        c.anim_ms=2U*DF64_ZZZ_STEP_MS;                  /* three z's */
+        before=write_calls;
+        render_drained(&c,&w);
+        assert(count_color(0x7E7FU,0,18,40,44)>z1);
+        assert(write_calls-before<64);                  /* a few LEDs only */
+    }
+    c.hour=6; c.minute=59;
+    render_drained(&c,&w);
+    assert(count_color(0x349FU,0,20,31,44)>20U);
+    c.hour=7; c.minute=0;                               /* awake again */
+    render_drained(&c,&w);
+    assert(count_color(0x349FU,0,20,31,44)==0U);
+
+    w.temperature_x10=49;                               /* 4.9 C: scarf */
+    render_drained(&c,&w);
+    assert(count_color(0xE8E4U,0,20,31,46)>10U);
+    c.hour=23;                                          /* asleep, still cold */
+    render_drained(&c,&w);
+    assert(count_color(0xE8E4U,0,20,31,46)>5U);
+    w.temperature_x10=50;                               /* exactly 5 C: none */
+    render_drained(&c,&w);
+    assert(count_color(0xE8E4U,0,20,31,46)==0U);
+    w.valid=false;                                      /* unknown: none */
+    render_drained(&c,&w);
+    assert(count_color(0xE8E4U,0,20,31,46)==0U);
+}
+static void lit_rows(int *top, int *bottom)
+{
+    *top=-1; *bottom=-1;
+    for (int y=0;y<64;++y) for (int x=0;x<64;++x)
+        if (df64_test_desired((uint16_t)x,(uint16_t)y)!=0U) {
+            if (*top<0) *top=y;
+            *bottom=y;
+        }
+}
+/* The message fills the frame from top to bottom, short ones in big
+ * letters; it does not move. */
+static void test_message_layout(void)
+{
+    df64_time_t c={0};
+    int top, bottom, before;
+    c.valid=true; c.year=2026; c.month=12; c.day=14; c.hour=12;
+    df64_set_mode(DF64_MESSAGE);
+
+    df64_set_message("HI");
+    render_drained(&c,NULL);
+    lit_rows(&top,&bottom);
+    assert(top<=6 && bottom>=56);                       /* one huge line */
+
+    df64_set_message("Hello from SoVa!");
+    render_drained(&c,NULL);
+    lit_rows(&top,&bottom);
+    assert(top<=10 && bottom>=52);
+    c.anim_ms=5000U;                                    /* static text */
+    before=write_calls;
+    render_drained(&c,NULL);
+    assert(write_calls==before);
+
+    df64_set_message("Don't forget to buy milk and bread on the way home today!");
+    render_drained(&c,NULL);
+    lit_rows(&top,&bottom);
+    assert(top<=4 && bottom>=58);
+    df64_set_message("1234567890123456789012345678901234567890123456789012345678901234");
+    render_drained(&c,NULL);                            /* 64 chars still fit */
+    lit_rows(&top,&bottom);
+    assert(top>=0 && bottom<64);
+}
+/* Every picture draws something, and its animation steps stay small. */
+static void test_pictures(void)
+{
+    df64_time_t c={0};
+    c.valid=true; c.year=2026; c.month=12; c.day=14; c.hour=12;
+    df64_set_mode(DF64_PICTURE);
+    for (int p=0;p<(int)DF64_PICTURE_COUNT;++p) {
+        int top, bottom, before;
+        uint32_t ms;
+        df64_set_picture((df64_picture_t)p);
+        c.anim_ms=DF64_HEART_BEAT_MS/2U;
+        render_drained(&c,NULL);
+        lit_rows(&top,&bottom);
+        assert(top>=0 && bottom-top>30);
+        for (ms=0U; ms<3000U; ms+=100U) {
+            c.anim_ms=DF64_HEART_BEAT_MS/2U+ms;
+            before=write_calls;
+            render_drained(&c,NULL);
+            assert(write_calls-before<200);
+        }
+    }
+    /* The heart beats: its size changes with the beat. */
+    df64_set_picture(DF64_PIC_HEART);
+    c.anim_ms=DF64_HEART_BEAT_MS/2U;
+    render_drained(&c,NULL);
+    {
+        unsigned int rest=count_color(0xF8C3U,0,0,63,63)+count_color(0x9861U,0,0,63,63);
+        c.anim_ms=DF64_HEART_BEAT_MS;
+        render_drained(&c,NULL);
+        assert(count_color(0xF8C3U,0,0,63,63)+count_color(0x9861U,0,0,63,63)>rest+60U);
+    }
+}
+
 int main(void)
 {
     uint32_t pixel_count;
@@ -186,8 +322,16 @@ int main(void)
         df64_set_mode((df64_mode_t)42);
         assert(df64_get_mode() == DF64_WEATHER);
         assert(df64_frame_period_ms() == 40U);
-        df64_set_mode(DF64_MESSAGE);
+        df64_set_mode(DF64_MESSAGE);                 /* static, no scrolling */
+        assert(df64_frame_period_ms() == 40U);
+        df64_set_mode(DF64_CELEBRATION);
         assert(df64_frame_period_ms() == 120U);
+        df64_set_picture(DF64_PIC_STARS);
+        assert(df64_get_picture() == DF64_PIC_STARS);
+        df64_set_picture(DF64_PICTURE_COUNT);        /* ignored */
+        assert(df64_get_picture() == DF64_PIC_STARS);
+        assert(strcmp(df64_picture_name(DF64_PIC_HEART), "heart") == 0);
+        assert(df64_picture_name(DF64_PICTURE_COUNT) == NULL);
     }
 
     /* Brightness schedule: day level until 21:00, night level until 07:00.
@@ -220,7 +364,7 @@ int main(void)
         df64_time_t c={0};
         int before, step;
         c.valid=true; c.year=2026; c.month=12; c.day=14;
-        c.hour=23; c.minute=0;
+        c.hour=21; c.minute=30;                  /* awake: not bedtime yet */
         df64_set_mode(DF64_CLOCK);
         c.anim_ms=DF64_OWL_BLINK_MS+10U;         /* eyes open */
         assert(df64_render(&c,NULL,NULL,false)); drain();
@@ -232,6 +376,9 @@ int main(void)
         step=write_calls-before;
         assert(step>0 && step<64);
     }
-    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, time-based animation, RDY recovery (%d SPI pixels)\n",write_calls);
+    test_owl_moods();
+    test_message_layout();
+    test_pictures();
+    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, time-based animation, sleeping owl + scarf, full-screen message, pictures, RDY recovery (%d SPI pixels)\n",write_calls);
     return 0;
 }

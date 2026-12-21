@@ -3,7 +3,8 @@
  *
  *   Cortex-M33 (network) -> Cortex-M85 (display):
  *     Wi-Fi state, UTC time, weather, air quality, and the screen commands
- *     that Telegram and the SoVa app give (mode, message, brightness).
+ *     that Telegram and the SoVa app give (mode, message, picture,
+ *     brightness).
  *   Cortex-M85 -> Cortex-M33:
  *     the screen state, so Telegram replies and the app status report show
  *     what the display is really doing (the brightness schedule and the
@@ -20,7 +21,7 @@
 #include "digiframe64.h"
 #include "weather_data.h"
 
-#define FRAME_IPC_VERSION 1U
+#define FRAME_IPC_VERSION 2U
 #define FRAME_IPC_ENDPOINT "frame"
 
 enum frame_msg_type {
@@ -32,6 +33,7 @@ enum frame_msg_type {
     FRAME_MSG_SET_MODE,
     FRAME_MSG_SET_MESSAGE,
     FRAME_MSG_SET_BRIGHTNESS,
+    FRAME_MSG_SET_PICTURE,
     /* M85 -> M33 */
     FRAME_MSG_STATE,
 };
@@ -49,7 +51,7 @@ struct frame_screen_state {
     uint8_t brightness_percent;
     uint8_t brightness_level;     /* raw FT900 level now in use */
     uint8_t safe_pacing;
-    uint8_t reserved;
+    uint8_t picture;              /* df64_picture_t */
     char message[DF64_MESSAGE_MAX + 1U];
 };
 
@@ -63,6 +65,7 @@ struct frame_msg {
         int32_t mode;
         char message[DF64_MESSAGE_MAX + 1U];
         uint8_t brightness_percent;
+        uint8_t picture;
         struct frame_screen_state state;
     } body;
 };

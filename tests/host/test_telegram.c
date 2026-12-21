@@ -45,6 +45,28 @@ int main(void)
     assert(df64_get_brightness_percent() == 40U);
     assert(!telegram_apply_command("/brightness 400", reply, sizeof(reply)));
     assert(!telegram_apply_command("/nope", reply, sizeof(reply)));
+
+    /* Pictures: by name, by number, the next one, the /heart shortcut. */
+    assert(telegram_apply_command("/picture rainbow", reply, sizeof(reply)));
+    assert(df64_get_mode() == DF64_PICTURE && df64_get_picture() == DF64_PIC_RAINBOW);
+    assert(strcmp(reply, "Picture: rainbow") == 0);
+    assert(telegram_apply_command("/picture", reply, sizeof(reply)));
+    assert(df64_get_picture() == DF64_PIC_STARS);
+    assert(telegram_apply_command("/picture", reply, sizeof(reply)));
+    assert(df64_get_picture() == DF64_PIC_HEART);           /* wraps round */
+    assert(telegram_apply_command("/picture 1", reply, sizeof(reply)));
+    assert(df64_get_picture() == DF64_PIC_OWLS);
+    assert(!telegram_apply_command("/picture 9", reply, sizeof(reply)));
+    assert(!telegram_apply_command("/picture cat", reply, sizeof(reply)));
+    assert(df64_get_picture() == DF64_PIC_OWLS);
+    assert(telegram_apply_command("/weather", reply, sizeof(reply)));
+    assert(telegram_apply_command("/heart", reply, sizeof(reply)));
+    assert(df64_get_mode() == DF64_PICTURE && df64_get_picture() == DF64_PIC_HEART);
+    assert(telegram_apply_command("/mode picture", reply, sizeof(reply)));
+    assert(!telegram_apply_command("/sports", reply, sizeof(reply)));
+    /* The help text fits the reply buffer whole. */
+    assert(telegram_apply_command("/help", reply, sizeof(reply)));
+    assert(strstr(reply, "/brightness 0..100"));
     printf("PASS: Telegram update parser and commands\n");
     return 0;
 }

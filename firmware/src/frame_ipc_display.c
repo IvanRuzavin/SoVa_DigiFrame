@@ -40,6 +40,7 @@ static void send_state(struct k_work *work)
         msg.body.state.brightness_percent = df64_get_brightness_percent();
         msg.body.state.brightness_level = df64_get_brightness_level();
         msg.body.state.safe_pacing = df64_safe_pacing() ? 1U : 0U;
+        msg.body.state.picture = (uint8_t)df64_get_picture();
         df64_get_message(msg.body.state.message, sizeof(msg.body.state.message));
         ret = ipc_service_send(&ept, &msg,
                                FRAME_MSG_SIZE(sizeof(msg.body.state)));
@@ -115,6 +116,12 @@ static void ep_received(const void *data, size_t len, void *priv)
     case FRAME_MSG_SET_BRIGHTNESS:
         if (body_fits(len, sizeof(msg->body.brightness_percent))) {
             df64_set_brightness_percent(msg->body.brightness_percent);
+            command = true;
+        }
+        break;
+    case FRAME_MSG_SET_PICTURE:
+        if (body_fits(len, sizeof(msg->body.picture))) {
+            df64_set_picture((df64_picture_t)msg->body.picture);
             command = true;
         }
         break;

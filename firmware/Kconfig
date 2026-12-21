@@ -15,8 +15,8 @@ config DIGIFRAME_START_MODE
 	range 0 6
 	default 0
 	help
-	  0 clock, 1 weather, 2 air quality, 3 scrolling message,
-	  4 celebration, 5 sports, 6 panel geometry test.
+	  0 clock, 1 weather, 2 air quality, 3 full-screen message,
+	  4 celebration, 5 picture (heart, owls, ...), 6 panel geometry test.
 	  The SoVa app's last choice replaces it as soon as Wi-Fi is up.
 
 comment "Matrix RGB Click (FT900) pacing"
@@ -62,10 +62,10 @@ config DIGIFRAME_FRAME_MS
 	  the frame count, so this does not change their speed.
 
 config DIGIFRAME_FAST_FRAME_MS
-	int "Render period of the scrolling screens, in milliseconds"
+	int "Render period of the celebration screen, in milliseconds"
 	default 120
 	help
-	  Used by the message and celebration screens, which move every frame.
+	  Used by the celebration screen, which moves every frame.
 
 comment "Network"
 

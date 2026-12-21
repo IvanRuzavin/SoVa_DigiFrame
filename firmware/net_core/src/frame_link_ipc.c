@@ -234,6 +234,29 @@ void df64_get_message(char *out, size_t capacity)
     k_spin_unlock(&mirror_lock, key);
 }
 
+void df64_set_picture(df64_picture_t picture)
+{
+    if ((unsigned int)picture >= (unsigned int)DF64_PICTURE_COUNT) {
+        return;
+    }
+    k_spinlock_key_t key = k_spin_lock(&mirror_lock);
+    mirror.picture = (uint8_t)picture;
+    k_spin_unlock(&mirror_lock, key);
+
+    k_mutex_lock(&send_lock, K_FOREVER);
+    tx_msg.body.picture = (uint8_t)picture;
+    send_command(FRAME_MSG_SET_PICTURE, sizeof(tx_msg.body.picture));
+}
+
+df64_picture_t df64_get_picture(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&mirror_lock);
+    df64_picture_t picture = (df64_picture_t)mirror.picture;
+
+    k_spin_unlock(&mirror_lock, key);
+    return picture;
+}
+
 void df64_set_brightness_percent(uint8_t percent)
 {
     k_mutex_lock(&send_lock, K_FOREVER);

@@ -63,6 +63,10 @@ K_MUTEX_DEFINE(df64_state_lock);
 #define MOON_MID    0xC5D2U
 #define MOON_SHADOW 0x2126U
 #define LEAF_LIGHT  0x6DEAU
+#define SCARF_RED   0xE8E4U
+#define SCARF_DARK  0x9862U
+#define HEART_RED   0xF8C3U
+#define HEART_DARK  0x9861U
 /* Subtle sky bands; only switch palette at solar phases, not every minute. */
 #define SKY_DARK    0x0806U
 #define SKY_NIGHT   0x080BU
@@ -100,7 +104,7 @@ static df64_mode_t current_mode = DF64_CLOCK;
 static char message_text[DF64_MESSAGE_MAX + 1U] = "HELLO FROM SOVA!";
 static bool safe_pacing = false;
 static unsigned int failures_since_canvas = 0U;
-static df64_score_t score_state;
+static df64_picture_t current_picture = DF64_PIC_HEART;
 
 volatile uint32_t df64_pixels_sent = 0U;
 volatile uint32_t df64_ready_timeouts = 0U;
@@ -219,7 +223,9 @@ static const font_glyph_t glyphs[] = {
     {'.',{0,0,0,0,0,12,12}}, {'-',{0,0,0,31,0,0,0}},
     {'/',{1,1,2,4,8,16,16}}, {'%',{17,18,4,8,19,17,0}},
     {'+', {0,4,4,31,4,4,0}}, {'*',{0,21,14,31,14,21,0}},
-    {'=',{0,0,31,0,31,0,0}}
+    {'=',{0,0,31,0,31,0,0}}, {'\'',{4,4,8,0,0,0,0}},
+    {',',{0,0,0,0,12,4,8}}, {'(',{2,4,8,8,8,4,2}},
+    {')',{8,4,2,2,2,4,8}}
 };
 static const uint8_t *font_rows(char ch)
 {
@@ -345,9 +351,36 @@ static unsigned int anim_step(uint32_t period_ms)
  * Head 14x10 and body 16x10 are separate sprites so only the head moves.
  * Night: wide eyes that look left / centre / right and blink.
  * Day:   sleepy half-closed eyes with an occasional slow blink.
- * Rain:  a small pink umbrella above the ear tufts. */
+ * Rain:  a small pink umbrella above the ear tufts.
+ * Cold:  a red knitted scarf (below DF64_SCARF_BELOW_X10).
+ * Bedtime (DF64_SLEEP_START_MIN..DF64_SLEEP_END_MIN): lies down on the
+ *        branch in a nightcap, eyes shut, and snores "Zzz". */
 static const pal_t OWL_PAL[] = {
     {'D',OWL_DARK},{'B',OWL_BROWN},{'L',OWL_TAN},{'F',OWL_FACE},{'O',ORANGE}
+};
+static const char *const OWL_HEAD[] = {
+    ".D..........D.",
+    ".DD........DD.",
+    ".BDBBBBBBBBDB.",
+    "BBFFFFBBFFFFBB",
+    "BF....FF....FB",
+    "BF....FF....FB",
+    "BF....OO....FB",
+    "BFFFFFOOFFFFFB",
+    ".BBFFFFFFFFBB.",
+    "..BBBBBBBBBB..",
+};
+static const char *const OWL_BODY[] = {
+    "..BBBBBBBBBBBB..",
+    ".DBBLLLLLLLLBBD.",
+    "DDBLLBLLBLLLLBDD",
+    "DDBLLLLLLLLLLBDD",
+    "DDBLBLLBLLBLLBDD",
+    "DDBLLLLLLLLLLBDD",
+    ".DBLLBLLBLLBLBD.",
+    ".DDBLLLLLLLLBDD.",
+    "..DDBBBBBBBBDD..",
+    "...DD.O..O.DD...",
 };
 static void owl_eye(int x, int y, int look, bool night, bool closed)
 {
@@ -363,34 +396,46 @@ static void owl_eye(int x, int y, int look, bool night, bool closed)
         hline(x, y+2, 4, OWL_FACE);
     }
 }
-static void draw_owl(int x, int y, bool night, bool umbrella)
+/* A sitting owl, 16x20 with its top-left at (x,y+1): no branch. The head
+ * turns by `look` pixels (-1/0/+1). */
+static void owl_figure(int x, int y, int look, bool night, bool blink)
 {
-    static const char *const head[] = {
-        ".D..........D.",
-        ".DD........DD.",
-        ".BDBBBBBBBBDB.",
-        "BBFFFFBBFFFFBB",
-        "BF....FF....FB",
-        "BF....FF....FB",
-        "BF....OO....FB",
-        "BFFFFFOOFFFFFB",
-        ".BBFFFFFFFFBB.",
-        "..BBBBBBBBBB..",
-    };
-    static const char *const body[] = {
-        "..BBBBBBBBBBBB..",
-        ".DBBLLLLLLLLBBD.",
-        "DDBLLBLLBLLLLBDD",
-        "DDBLLLLLLLLLLBDD",
-        "DDBLBLLBLLBLLBDD",
-        "DDBLLLLLLLLLLBDD",
-        ".DBLLBLLBLLBLBD.",
-        ".DDBLLLLLLLLBDD.",
-        "..DDBBBBBBBBDD..",
-        "...DD.O..O.DD...",
-    };
+    int hx = x + 1 + look;
+    sprite(OWL_BODY, 10, x, y+10, OWL_PAL, 5);
+    sprite(OWL_HEAD, 10, hx, y+1, OWL_PAL, 5);
+    owl_eye(hx+2, y+5, look, night, blink);
+    owl_eye(hx+8, y+5, look, night, blink);
+}
+/* The scene's branch with a twig and leaves; its top is at row y+20. */
+static void owl_branch(int y)
+{
+    box_fill(0, y+20, 31, 2, BARK);
+    hline(0, y+22, 28, BARK_DARK);
+    hline(24, y+19, 3, BARK); put_pixel(27, y+18, BARK);
+    box_fill(27, y+16, 3, 2, LEAF); put_pixel(30, y+16, LEAF_LIGHT);
+    box_fill(1, y+18, 3, 2, LEAF); put_pixel(2, y+17, LEAF_LIGHT);
+}
+/* Knitted scarf: red with a white stripe every 4 stitches. */
+static uint16_t scarf_color(int i, bool shadow)
+{
+    if ((i & 3) == 2) return shadow ? GRAY : WHITE;
+    return shadow ? SCARF_DARK : SCARF_RED;
+}
+/* The loose end, 3 px wide, hanging down `len` rows from (x,y), fringed. */
+static void scarf_tail(int x, int y, int len)
+{
+    int r;
+    for (r = 0; r < len; ++r) {
+        uint16_t c = scarf_color(r + 1, false);
+        put_pixel(x, y+r, c); put_pixel(x+1, y+r, c);
+        put_pixel(x+2, y+r, scarf_color(r + 1, true));
+    }
+    put_pixel(x, y+len, SCARF_RED); put_pixel(x+2, y+len, SCARF_DARK);
+}
+static void draw_owl(int x, int y, bool night, bool umbrella, bool scarf)
+{
     static const signed char gaze[6] = { 0, -1, -1, 0, 1, 1 };
-    int look = 0, hx;
+    int look = 0;
     bool blink;
     if (night) {
         /* Looks centre, left, centre, right; blinks every few seconds. */
@@ -401,20 +446,19 @@ static void draw_owl(int x, int y, bool night, bool umbrella)
         blink = (anim_ms() % (2U * DF64_OWL_BLINK_EVERY_MS)) <
                 2U * DF64_OWL_BLINK_MS;
     }
-    hx = x + 1 + look;                            /* head turns by 1 px */
 
-    /* Branch with a twig and leaves; talons grip it. */
-    box_fill(0, y+20, 31, 2, BARK);
-    hline(0, y+22, 28, BARK_DARK);
-    hline(24, y+19, 3, BARK); put_pixel(27, y+18, BARK);
-    box_fill(27, y+16, 3, 2, LEAF); put_pixel(30, y+16, LEAF_LIGHT);
-    box_fill(1, y+18, 3, 2, LEAF); put_pixel(2, y+17, LEAF_LIGHT);
+    owl_branch(y);                                /* talons grip it */
+    owl_figure(x, y, look, night, blink);
 
-    sprite(body, 10, x, y+10, OWL_PAL, 5);
-    sprite(head, 10, hx, y+1, OWL_PAL, 5);
-    owl_eye(hx+2, y+5, look, night, blink);
-    owl_eye(hx+8, y+5, look, night, blink);
-
+    if (scarf) {
+        int i;
+        /* Wrapped round the neck, the end hanging over the belly. */
+        for (i = 0; i < 12; ++i) {
+            put_pixel(x+2+i, y+10, scarf_color(i, false));
+            put_pixel(x+2+i, y+11, scarf_color(i, true));
+        }
+        scarf_tail(x+9, y+12, 4);
+    }
     if (umbrella) {
         box_fill(x+17, y-1, 1, 12, GRAY);         /* handle beside the owl */
         put_pixel(x+16, y+10, GRAY);
@@ -425,6 +469,96 @@ static void draw_owl(int x, int y, bool night, bool umbrella)
         put_pixel(x+18, y-2, PURPLE);
         put_pixel(x+3, y-1, PURPLE); put_pixel(x+23, y-1, PURPLE);
     }
+}
+/* A "z" n x n pixels, top-left at (x,y). */
+static void zee(int x, int y, int n, uint16_t c)
+{
+    int i;
+    hline(x, y, n, c);
+    hline(x, y+n-1, n, c);
+    for (i = 1; i < n-1; ++i) put_pixel(x+n-1-i, y+i, c);
+}
+/* The owl asleep: lying on its belly along the branch, head on the left,
+ * a striped nightcap whose tip flops over to a pompom, and three z's that
+ * rise one after another. The branch top is at row y+20, like draw_owl. */
+static void draw_sleeping_owl(int x, int y, bool scarf)
+{
+    static const char *const body[] = {
+        "....BBBBBBBBBB......",
+        "..BBBBBDBBBBDBBBB...",
+        ".BBBDBBBBBBBBBBBBDD.",
+        "BBBBBBBBDBBBBDBBBBDD",
+        "BBBBDBBBBBBBBBBBBBDD",
+        "BBBLLLLLLLLLLLBBBBD.",
+        "BLLLBLLBLLBLLLLBBD..",
+        ".LLLLLLLLLLLLLLLD...",
+        "..DDDDDDDDDDDDDD....",
+    };
+    static const char *const head[] = {
+        ".BBBBBBBBBBBB.",
+        "BBFFFFBBFFFFBB",
+        "BFFFFFFFFFFFFB",
+        "BFFFFFFFFFFFFB",
+        "BFFFFFOOFFFFFB",
+        "BBFFFFOOFFFFBB",
+        ".BBFFFFFFFFBB.",
+        "..BBBBBBBBBB..",
+    };
+    /* Placed at (x-4, y+5); the brim lies on the head's top row. */
+    static const char *const cap[] = {
+        "...CCCC..........",
+        "..CCSCCCC........",
+        ".CC..CCSCCC......",
+        "WWW...CCCSCCC....",
+        "WWW....CCCCSCC...",
+        ".W.....CCCCCSCCC.",
+        ".....CCCCCCCCSCCC",
+        ".....WWWWWWWWWWWW",
+    };
+    static const pal_t cap_pal[] = {
+        {'C',BLUE},{'S',CYAN},{'W',MOON_LIGHT}
+    };
+    unsigned int z = anim_step(DF64_ZZZ_STEP_MS) % 4U;
+    int i;
+
+    owl_branch(y);
+    sprite(body, 9, x+8, y+11, OWL_PAL, 5);
+    sprite(head, 8, x, y+12, OWL_PAL, 5);
+    for (i = 0; i < 2; ++i) {                     /* eyes shut: two arcs */
+        int ex = x + 2 + i*6;
+        put_pixel(ex, y+14, OWL_DARK); put_pixel(ex+3, y+14, OWL_DARK);
+        hline(ex+1, y+15, 2, OWL_DARK);
+    }
+    put_pixel(x+2, y+16, PINK); put_pixel(x+11, y+16, PINK);   /* cheeks */
+    sprite(cap, 8, x-4, y+5, cap_pal, 3);
+
+    if (scarf) {
+        /* Round the neck between head and body, the end over the branch. */
+        for (i = 0; i < 7; ++i) {
+            put_pixel(x+13, y+13+i, scarf_color(i, false));
+            put_pixel(x+14, y+13+i, scarf_color(i, true));
+        }
+        scarf_tail(x+15, y+18, 5);
+    }
+
+    /* z, zZ, zZZ, ZZ: each a step, rising up and to the right. */
+    if (z <= 2U) zee(x+15, y+8, 3, CYAN);
+    if (z >= 1U) zee(x+18, y+3, 4, CYAN);
+    if (z >= 2U) zee(x+22, y-2, 5, CYAN);
+}
+static bool owl_bedtime(const df64_time_t *t)
+{
+    unsigned int now;
+    if (!t || !t->valid) return false;
+    now = (unsigned int)(t->hour*60 + t->minute);
+    if (DF64_SLEEP_START_MIN <= DF64_SLEEP_END_MIN)
+        return now >= DF64_SLEEP_START_MIN && now < DF64_SLEEP_END_MIN;
+    return now >= DF64_SLEEP_START_MIN || now < DF64_SLEEP_END_MIN;
+}
+static bool cold_outside(const weather_data_t *w)
+{
+    return w && w->valid && w->temperature_x10 != DATA_MISSING &&
+           w->temperature_x10 < DF64_SCARF_BELOW_X10;
 }
 
 typedef enum {
@@ -636,7 +770,8 @@ static void scene(const df64_time_t *t,const weather_data_t *w)
         sky_cloud(29,27,wet ? DIM : GRAY);
     }
     if(wet) rain_drops(weather==WX_SNOW);
-    draw_owl(6,22,night,!night && weather==WX_RAIN);
+    if(owl_bedtime(t)) draw_sleeping_owl(4,22,cold_outside(w));
+    else draw_owl(6,22,night,!night && weather==WX_RAIN,cold_outside(w));
 }
 /* Bottom-right 17x16 corner (x=47..63, y=48..63): 3-letter month on top,
  * US AQI value below it, both right-aligned. 3 glyphs = 17 px wide. */
@@ -730,18 +865,86 @@ static void air_screen(const air_data_t *air, bool wifi)
     }
     put_pixel(63,0,wifi ? GREEN : RED);
 }
+/* ---- Message: the whole frame, word-wrapped, as big as it fits -------
+ * Letters are the 5x7 font scaled by sx across and sy down. The widest
+ * sx whose word wrap fits wins; sy then stretches the lines to fill the
+ * height (at most 2 x sx, so the letters stay readable). Words are only
+ * split at the smallest size. The lines are spread evenly from top to
+ * bottom, each in its own colour. Static: no pixel traffic once drawn. */
+typedef struct { uint8_t start, len; } msg_line_t;
+#define MSG_MAX_LINES 8
+static int wrap_message(const char *s, int cols, int max_lines, bool split,
+                        msg_line_t *out)
+{
+    int n = 0, i = 0, len = (int)strlen(s);
+    while (i < len) {
+        int start, end, brk = -1, l;
+        while (i < len && s[i] == ' ') ++i;
+        if (i >= len) break;
+        if (n == max_lines) return -1;
+        start = end = i;
+        while (end < len && end - start < cols) {
+            if (s[end] == ' ') brk = end;
+            ++end;
+        }
+        if (end < len && s[end] != ' ') {           /* stopped inside a word */
+            if (brk > start) end = brk;
+            else if (!split) return -1;
+        }
+        l = end - start;
+        while (l > 0 && s[start + l - 1] == ' ') --l;
+        out[n].start = (uint8_t)start;
+        out[n].len = (uint8_t)l;
+        ++n;
+        i = end;
+    }
+    return n;
+}
+static void draw_char_xy(char ch, int x, int y, int sx, int sy, uint16_t c)
+{
+    const uint8_t *bits = font_rows(ch);
+    int xx, yy;
+    for (yy=0; yy<7; ++yy)
+        for (xx=0; xx<5; ++xx)
+            if ((bits[yy] & (1U<<(4-xx))) != 0U)
+                box_fill(x+xx*sx, y+yy*sy, sx, sy, c);
+}
 static void message_screen(void)
 {
-    int x;
-    unsigned int span = (unsigned int)strlen(message_text)*6U;
-    unsigned int period = 64U + span;
-    unsigned int offset = period ? frame_number % period : 0U;
-    center_text("MESSAGE",5,1,CYAN);
-    hline(0,16,64,PURPLE);
-    x = 64-(int)offset;
-    text_at(message_text,x,29,1,PINK);
-    hline(0,47,64,PURPLE);
-    center_text("SOVA",53,1,GRAY);
+    static const uint16_t colors[] = {
+        PINK, CYAN, YELLOW, GREEN, ORANGE, PURPLE, BLUE, WHITE
+    };
+    msg_line_t lines[MSG_MAX_LINES];
+    int sx, sy = 1, n = -1, i, free_rows;
+
+    for (sx = 4; sx >= 1 && n < 0; --sx) {
+        int cols = (64 + sx) / (6 * sx);
+        int rows = (64 + sx) / (8 * sx);           /* at sy == sx */
+        if (rows > MSG_MAX_LINES) rows = MSG_MAX_LINES;
+        n = wrap_message(message_text, cols, rows, sx == 1, lines);
+        if (n >= 0) {
+            int sy_max = 2 * sx;
+            sy = n > 0 ? 64 / (8 * n - 1) : 1;      /* n lines, gaps of sy */
+            if (sy > sy_max) sy = sy_max;
+            if (sy < sx) sy = sx;
+            break;
+        }
+    }
+    if (n <= 0) return;                           /* nothing to show */
+    free_rows = 64 - n * 7 * sy;
+    for (i = 0; i < n; ++i) {
+        int w = lines[i].len * 6 * sx - sx;
+        int x = (64 - w) / 2;
+        int y = free_rows * (i + 1) / (n + 1) + i * 7 * sy;
+        uint16_t c = colors[i % (int)(sizeof(colors) / sizeof(colors[0]))];
+        int k;
+        for (k = 0; k < lines[i].len; ++k) {
+            char ch = message_text[lines[i].start + k];
+            if (sx >= 2)                          /* one-pixel depth shadow */
+                draw_char_xy(ch, x + k*6*sx + 1, y + 1, sx, sy, shade565(c));
+            draw_char_xy(ch, x + k*6*sx, y, sx, sy, c);
+        }
+    }
 }
 static void celebration_screen(void)
 {
@@ -755,20 +958,221 @@ static void celebration_screen(void)
     }
     center_text("CELEBRATE",54,1,GREEN);
 }
-static void sports_screen(void)
+/* ---- Picture mode ----------------------------------------------------
+ * Full-frame pictures. Each animates only a few LEDs per step (the FT900
+ * takes a few hundred pixels a second); the heartbeat moves the heart's
+ * outline by one pixel. */
+
+/* Heart curve (x^2+y^2-1)^3 - x^2*y^3 <= 0, in half-pixel units so it is
+ * symmetric about the frame's centre column. (X,Y): doubled offsets from
+ * the centre, Y up; s2 = doubled size. */
+static bool in_heart(int X, int Y, int s2)
 {
-    char tmp[20];
-    center_text("LIVE SCORE",3,1,CYAN);
-    hline(3,13,58,NAVY);
-    if (score_state.valid) {
-        text_at(score_state.home,1,22,1,WHITE);
-        text_at(score_state.away,39,22,1,WHITE);
-        (void)snprintf(tmp,sizeof(tmp),"%d - %d",score_state.home_score,score_state.away_score);
-        center_text(tmp,34,1,YELLOW);
-        center_text(score_state.sport,49,1,CYAN);
-    } else {
-        center_text("NO MATCH",25,1,ORANGE);
-        center_text("WAITING API",45,1,GRAY);
+    int64_t x2 = (int64_t)X*X, y = Y, a = x2 + y*y - (int64_t)s2*s2;
+    return a*a*a - x2*y*y*y*s2 <= 0;
+}
+/* Heart of size s centred on column 31.5, the top of its lobes near
+ * row cy - 1.25 s, its point at row cy + s. With grow > 0 a ring that
+ * many pixels wide is added round it, shaded the same way, so a beat
+ * changes only the ring's LEDs. */
+static void heart_shape(int cy, int s, int grow, uint16_t fill, uint16_t rim)
+{
+    int x, y, big = s + grow;
+    for (y = cy - (5*big)/4 - 1; y <= cy + big + 1; ++y)
+        for (x = 31 - (6*big)/5; x <= 32 + (6*big)/5; ++x) {
+            int X = 2*x - 63, Y = 2*(cy - y), size;
+            if (in_heart(X, Y, 2*s)) size = s;
+            else if (grow > 0 && in_heart(X, Y, 2*big)) size = big;
+            else continue;
+            /* The lower-right edge in the darker shade gives it depth. */
+            put_pixel(x, y, in_heart(X + 4, Y + 4, 2*size) ? fill : rim);
+        }
+}
+static void twinkle_set(const signed char (*pts)[2], unsigned int n,
+                        unsigned int beat)
+{
+    unsigned int i;
+    for (i = 0; i < n; ++i) {
+        unsigned int p = (beat + i * 3U) % 6U;
+        int x = pts[i][0], y = pts[i][1];
+        if (p == 0U) sparkle(x, y, (i % 3U) == 0U ? YELLOW : (i % 3U) == 1U ? PINK : CYAN);
+        else if (p == 1U || p == 5U) put_pixel(x, y, STAR_DIM);
+        else put_pixel(x, y, (i & 1U) ? GRAY : STAR_DIM);
+    }
+}
+static void heart_picture(void)
+{
+    static const signed char sp[6][2] = {
+        {5,6},{58,5},{3,30},{60,34},{8,57},{55,58} };
+    /* One beat: swells for the first quarter, then rests. */
+    bool big = anim_ms() % DF64_HEART_BEAT_MS < DF64_HEART_BEAT_MS / 4U;
+    heart_shape(34, 22, big ? 1 : 0, HEART_RED, HEART_DARK);
+    /* Shine on the left lobe. */
+    put_pixel(15, 26, PINK); put_pixel(15, 25, PINK); put_pixel(16, 24, PINK);
+    put_pixel(17, 23, WHITE); put_pixel(18, 22, WHITE); put_pixel(19, 22, PINK);
+    twinkle_set(sp, 6U, anim_step(DF64_STAR_STEP_MS));
+}
+static void small_heart(int x, int y)
+{
+    static const char *const rows[] = {
+        ".RR.RR.",
+        "RWRRRRR",
+        "RRRRRRR",
+        ".RRRRR.",
+        "..RRR..",
+        "...R...",
+    };
+    static const pal_t pal[] = { {'R',HEART_RED},{'W',WHITE} };
+    sprite(rows, 6, x, y, pal, 2);
+}
+static void owls_picture(const df64_time_t *t)
+{
+    static const signed char sp[5][2] = { {24,4},{40,8},{58,4},{50,22},{4,24} };
+    static const char *const bow[] = { "PP.PP", ".PKP.", "PP.PP" };
+    static const pal_t bow_pal[] = { {'P',PINK},{'K',PURPLE} };
+    uint32_t ms = anim_ms();
+    bool blink_l = ms % DF64_OWL_BLINK_EVERY_MS < DF64_OWL_BLINK_MS;
+    bool blink_r = (ms + DF64_OWL_BLINK_EVERY_MS / 2U) % DF64_OWL_BLINK_EVERY_MS <
+                   DF64_OWL_BLINK_MS;
+    int bob = (int)(anim_step(DF64_HEART_BEAT_MS / 2U) & 1U);
+    int x;
+
+    moon_icon(9, 9, t);
+    twinkle_set(sp, 5U, anim_step(DF64_STAR_STEP_MS));
+    /* The branch across the frame, leaves at both ends. */
+    box_fill(0, 46, 64, 2, BARK);
+    hline(0, 48, 64, BARK_DARK);
+    for (x = 3; x < 64; x += 19) { put_pixel(x, 49, BARK_DARK); put_pixel(x+1, 50, BARK_DARK); }
+    box_fill(1, 44, 3, 2, LEAF); put_pixel(2, 43, LEAF_LIGHT);
+    box_fill(59, 44, 3, 2, LEAF); put_pixel(61, 43, LEAF_LIGHT);
+    hline(56, 49, 3, BARK); box_fill(57, 50, 3, 2, LEAF); put_pixel(60, 51, LEAF_LIGHT);
+    /* She (with a bow) looks right, he looks left: at each other. */
+    owl_figure(12, 26, 1, true, blink_l);
+    sprite(bow, 3, 23, 25, bow_pal, 2);
+    owl_figure(36, 26, -1, true, blink_r);
+    small_heart(29, 14 + bob);
+}
+/* Two-tone flower: petals within radius ~4.5 alternate colours by octant
+ * (a pinwheel look), a round centre of radius ~2. */
+static void flower(int cx, int cy, uint16_t p1, uint16_t p2, uint16_t mid)
+{
+    int dx, dy;
+    for (dy = -4; dy <= 4; ++dy)
+        for (dx = -4; dx <= 4; ++dx) {
+            int d = dx*dx + dy*dy, ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+            unsigned int oct;
+            if (d > 20) continue;
+            if (d <= 3) { put_pixel(cx+dx, cy+dy, d == 0 ? YELLOW : mid); continue; }
+            oct = (unsigned int)((dx < 0) * 4 + (dy < 0) * 2 + (ax > ay));
+            put_pixel(cx+dx, cy+dy, ((oct ^ (oct >> 1)) & 1U) ? p1 : p2);
+        }
+}
+static void stem(int x, int top, int leaf_y, int leaf_dir)
+{
+    box_fill(x, top, 1, 58 - top, LEAF);
+    put_pixel(x + leaf_dir, leaf_y, GREEN);
+    put_pixel(x + 2*leaf_dir, leaf_y, LEAF_LIGHT);
+    put_pixel(x + 2*leaf_dir, leaf_y - 1, LEAF_LIGHT);
+    put_pixel(x + 3*leaf_dir, leaf_y - 1, GREEN);
+}
+static void flowers_picture(void)
+{
+    /* The butterfly's loop over the flowers: x, y per step. */
+    static const signed char path[12][2] = {
+        {6,18},{11,14},{17,12},{23,14},{26,9},{32,7},
+        {38,10},{42,15},{37,19},{30,17},{22,20},{14,22} };
+    static const char *const wings_open[] = { "YY.YY", "YYDYY", ".O.O." };
+    static const char *const wings_up[]   = { ".Y.Y.", ".YDY.", "..D.." };
+    static const pal_t bpal[] = { {'Y',YELLOW},{'O',ORANGE},{'D',OWL_DARK} };
+    unsigned int step = anim_step(DF64_BUTTERFLY_STEP_MS);
+    int x;
+
+    sun_icon(49, 2);
+    /* Grass with blades. */
+    box_fill(0, 58, 64, 6, DARK_GREEN);
+    for (x = 0; x < 64; x += 3) {
+        put_pixel(x, 57, LEAF); put_pixel(x + 1, 58, LEAF);
+        if ((x % 9) == 0) put_pixel(x, 56, LEAF);
+    }
+    stem(13, 37, 47, 1);   flower(13, 33, PINK, PURPLE, ORANGE);
+    stem(32, 28, 42, -1);  flower(32, 24, MOON_LIGHT, MOON_MID, ORANGE);
+    stem(51, 40, 50, -1);  flower(51, 36, CYAN, BLUE, YELLOW);
+    put_pixel(22, 52, PINK); put_pixel(42, 54, YELLOW); put_pixel(5, 53, CYAN);
+    {
+        unsigned int i = step % 12U;
+        sprite((step & 1U) ? wings_up : wings_open, 3,
+               path[i][0], path[i][1], bpal, 3);
+    }
+}
+static void rainbow_picture(void)
+{
+    static const uint16_t bands[6] = { RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE };
+    static const signed char sp[5][2] = { {6,6},{57,8},{32,3},{14,26},{50,27} };
+    int x, y;
+    /* Arcs 3 px thick round (31.5, 52), outer radius 30. */
+    for (y = 20; y <= 52; ++y)
+        for (x = 0; x < 64; ++x) {
+            int X = 2*x - 63, Y = 2*(52 - y), d = X*X + Y*Y, k;
+            for (k = 0; k < 6; ++k) {
+                int ro = 2*(30 - 3*k), ri = ro - 6;
+                if (d <= ro*ro && d > ri*ri) { put_pixel(x, y, bands[k]); break; }
+            }
+        }
+    sky_cloud(0, 46, WHITE);  sky_cloud(7, 50, WHITE);
+    sky_cloud(47, 46, WHITE); sky_cloud(40, 50, WHITE);
+    twinkle_set(sp, 5U, anim_step(DF64_STAR_STEP_MS));
+}
+static void stars_picture(const df64_time_t *t)
+{
+    static const signed char st[16][2] = {
+        {4,5},{15,10},{27,4},{36,13},{59,30},{9,22},{22,25},{46,4},
+        {33,30},{55,40},{3,38},{17,36},{42,24},{28,42},{61,6},{12,46} };
+    unsigned int beat = anim_step(DF64_STAR_STEP_MS), i;
+    int x, y;
+    for (i = 0; i < 16U; ++i) {
+        unsigned int p = (beat + i * 5U) % 8U;
+        put_pixel(st[i][0], st[i][1], p == 0U ? WHITE :
+                  (p == 1U || p == 7U) ? STAR_DIM : ((i & 1U) ? STAR_DIM : GRAY));
+    }
+    {   /* One star at a time flashes a cross. */
+        unsigned int j = (beat / 2U) % 16U;
+        sparkle(st[j][0], st[j][1], STAR_DIM);
+        put_pixel(st[j][0], st[j][1], WHITE);
+    }
+    moon_icon(50, 14, t);
+    /* A shooting star: 12 steps across the sky in every 40. */
+    {
+        unsigned int k = anim_step(DF64_METEOR_STEP_MS) % 40U;
+        if (k < 12U) {
+            int hx = 6 + (int)k * 3, hy = 6 + (int)k;
+            put_pixel(hx, hy, WHITE);
+            put_pixel(hx - 1, hy, MOON_LIGHT);
+            put_pixel(hx - 3, hy - 1, GRAY);
+            put_pixel(hx - 5, hy - 2, STAR_DIM);
+            put_pixel(hx - 7, hy - 2, STAR_DIM);
+        }
+    }
+    /* Two hills, the far one in blue, and a small house with a lit window. */
+    for (y = 44; y < 64; ++y)
+        for (x = 0; x < 64; ++x) {
+            int a = (x - 46)*(x - 46) + (y - 78)*(y - 78);
+            int b = (x - 12)*(x - 12) + (y - 74)*(y - 74);
+            if (b <= 26*26) put_pixel(x, y, y < 50 ? LEAF : DARK_GREEN);
+            else if (a <= 30*30) put_pixel(x, y, y < 52 ? DARK_BLUE : NAVY);
+        }
+    box_fill(16, 44, 9, 6, BARK_DARK);
+    for (i = 0; i < 4U; ++i) hline(15 + (int)i, 43 - (int)i, 11 - 2*(int)i, RED);
+    box_fill(18, 46, 2, 2, YELLOW);
+    box_fill(22, 46, 2, 4, BARK);
+}
+static void picture_screen(const df64_time_t *t)
+{
+    switch (current_picture) {
+        case DF64_PIC_OWLS: owls_picture(t); break;
+        case DF64_PIC_FLOWERS: flowers_picture(); break;
+        case DF64_PIC_RAINBOW: rainbow_picture(); break;
+        case DF64_PIC_STARS: stars_picture(t); break;
+        default: heart_picture(); break;
     }
 }
 static void geometry_screen(void)
@@ -893,24 +1297,26 @@ void df64_get_message(char *out, size_t capacity)
     (void)snprintf(out, capacity, "%s", message_text);
     df_unlock();
 }
-uint32_t df64_frame_period_ms(void)
-{
-    df64_mode_t mode = df64_get_mode();
-    return (mode == DF64_MESSAGE || mode == DF64_CELEBRATION) ?
-           DF64_FAST_FRAME_MS : DF64_FRAME_MS;
-}
-bool df64_safe_pacing(void) { return safe_pacing; }
-void df64_set_score(const df64_score_t *s)
+void df64_set_picture(df64_picture_t picture)
 {
     df_lock();
-    if (s) {
-        score_state=*s;
-        score_state.home[sizeof(score_state.home)-1U]=0;
-        score_state.away[sizeof(score_state.away)-1U]=0;
-        score_state.sport[sizeof(score_state.sport)-1U]=0;
-    } else memset(&score_state,0,sizeof(score_state));
+    if ((unsigned int)picture < (unsigned int)DF64_PICTURE_COUNT)
+        current_picture = picture;
     df_unlock();
 }
+df64_picture_t df64_get_picture(void)
+{
+    df64_picture_t picture;
+    df_lock();
+    picture = current_picture;
+    df_unlock();
+    return picture;
+}
+uint32_t df64_frame_period_ms(void)
+{
+    return df64_get_mode() == DF64_CELEBRATION ? DF64_FAST_FRAME_MS : DF64_FRAME_MS;
+}
+bool df64_safe_pacing(void) { return safe_pacing; }
 bool df64_render(const df64_time_t *t,const weather_data_t *w,
                  const air_data_t *a,bool wifi)
 {
@@ -934,7 +1340,7 @@ bool df64_render(const df64_time_t *t,const weather_data_t *w,
         case DF64_AIR: air_screen(a,wifi); break;
         case DF64_MESSAGE: message_screen(); break;
         case DF64_CELEBRATION: celebration_screen(); break;
-        case DF64_SPORTS: sports_screen(); break;
+        case DF64_PICTURE: picture_screen(t); break;
         case DF64_GEOMETRY: geometry_screen(); break;
         default: clock_text(t);scene(t,w);footer(t,w,a,wifi);break;
     }

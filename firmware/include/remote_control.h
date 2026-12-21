@@ -1,8 +1,10 @@
 /*
  * SoVa app control over Firestore.
  *
- * The app writes   digiframe/control  { mode, message, brightness, seq }
- * the frame writes digiframe/status   { mode, message, brightness, ackSeq,
+ * The app writes   digiframe/control  { mode, message, picture, brightness,
+ *                                       seq }
+ * the frame writes digiframe/status   { mode, message, picture, brightness,
+ *                                       ackSeq,
  *                                       lastSeen (server time), ... }
  *
  * The frame signs in with its own e-mail/password account through the
@@ -26,6 +28,7 @@ typedef struct {
     int mode;              /* 0..6, or REMOTE_FIELD_ABSENT */
     bool has_message;
     char message[DF64_MESSAGE_MAX + 1U];
+    int picture;           /* 0..DF64_PICTURE_COUNT-1, or ABSENT */
     int brightness;        /* 0..100, REMOTE_BRIGHTNESS_AUTO or ABSENT */
 } remote_control_t;
 

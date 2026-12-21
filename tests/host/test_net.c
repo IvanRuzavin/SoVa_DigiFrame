@@ -81,6 +81,7 @@ static void test_remote(void)
         "  \"fields\": {\n"
         "    \"message\": {\"stringValue\": \"\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442 Sova!\"},\n"
         "    \"mode\": {\"integerValue\": \"3\"},\n"
+        "    \"picture\": {\"integerValue\": \"2\"},\n"
         "    \"brightness\": {\"integerValue\": \"-1\"},\n"
         "    \"seq\": {\"integerValue\": \"17\"}\n"
         "  },\n  \"createTime\": \"2026-12-14T10:00:00Z\",\n"
@@ -89,14 +90,17 @@ static void test_remote(void)
     assert(remote_parse_control(doc, &c));
     assert(c.has_seq && c.seq == 17);
     assert(c.mode == DF64_MESSAGE);
+    assert(c.picture == DF64_PIC_FLOWERS);
     assert(c.brightness == REMOTE_BRIGHTNESS_AUTO);
     assert(c.has_message && strcmp(c.message, "?????? Sova!") == 0);
 
     /* Out-of-range mode is ignored, brightness is clamped, no seq = no-op. */
     assert(remote_parse_control(
         "{\"fields\":{\"seq\":{\"integerValue\":\"2\"},\"mode\":{\"integerValue\":\"9\"},"
+        "\"picture\":{\"integerValue\":\"5\"},"
         "\"brightness\":{\"integerValue\":\"250\"}}}", &c));
     assert(c.mode == REMOTE_FIELD_ABSENT && c.brightness == 100 && !c.has_message);
+    assert(c.picture == REMOTE_FIELD_ABSENT);
     assert(!remote_parse_control("{\"fields\":{\"mode\":{\"integerValue\":\"1\"}}}", &c));
     assert(!remote_parse_control("{\"error\":{\"code\":403}}", &c));
 
@@ -104,6 +108,7 @@ static void test_remote(void)
     assert(remote_parse_control(doc, &c));
     remote_apply(&c);
     assert(df64_get_mode() == DF64_MESSAGE);
+    assert(df64_get_picture() == DF64_PIC_FLOWERS);
     {
         char msg[DF64_MESSAGE_MAX + 1U];
         df64_get_message(msg, sizeof(msg));
@@ -119,6 +124,7 @@ static void test_remote(void)
     assert(remote_build_status(body, sizeof(body), "sova-test", 17, 3600, false));
     assert(strstr(body, "documents/digiframe/status\""));
     assert(strstr(body, "\"mode\":{\"integerValue\":\"3\"}"));
+    assert(strstr(body, "\"picture\":{\"integerValue\":\"2\"}"));
     assert(strstr(body, "\"ackSeq\":{\"integerValue\":\"17\"}"));
     assert(strstr(body, "\"stringValue\":\"A \\\"QUOTED\\\" NOTE\""));
     assert(strstr(body, "\"setToServerValue\":\"REQUEST_TIME\""));

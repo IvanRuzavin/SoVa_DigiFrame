@@ -120,7 +120,8 @@ restriction** (an "Android apps" restriction blocks the frame's requests).
        && request.resource.data.mode is int
        && request.resource.data.message is string
        && request.resource.data.message.size() <= 64
-       && request.resource.data.brightness is int;
+       && request.resource.data.brightness is int
+       && (!('picture' in request.resource.data) || request.resource.data.picture is int);
    }
    match /digiframe/status {
      allow read: if isUs();

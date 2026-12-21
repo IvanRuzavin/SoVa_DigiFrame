@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.1.0"
 
 /* ------------------------------------------------------------- parsers */
 
@@ -34,6 +34,7 @@ bool remote_parse_control(const char *json, remote_control_t *out)
     }
     memset(out, 0, sizeof(*out));
     out->mode = REMOTE_FIELD_ABSENT;
+    out->picture = REMOTE_FIELD_ABSENT;
     out->brightness = REMOTE_FIELD_ABSENT;
 
     fields = json_member(json, "fields");
@@ -46,6 +47,9 @@ bool remote_parse_control(const char *json, remote_control_t *out)
     }
     if (fs_int(fields, "mode", &n) && n >= DF64_CLOCK && n <= DF64_GEOMETRY) {
         out->mode = (int)n;
+    }
+    if (fs_int(fields, "picture", &n) && n >= 0 && n < DF64_PICTURE_COUNT) {
+        out->picture = (int)n;
     }
     if (fs_int(fields, "brightness", &n)) {
         if (n < 0) {
@@ -82,6 +86,9 @@ void remote_apply(const remote_control_t *c)
     if (c->has_message && c->message[0]) {
         df64_set_message(c->message);
     }
+    if (c->picture != REMOTE_FIELD_ABSENT) {
+        df64_set_picture((df64_picture_t)c->picture);
+    }
     if (c->mode != REMOTE_FIELD_ABSENT) {
         df64_set_mode((df64_mode_t)c->mode);
     }
@@ -109,6 +116,7 @@ bool remote_build_status(char *out, size_t capacity, const char *project_id,
         "\"fields\":{"
         "\"mode\":{\"integerValue\":\"%d\"},"
         "\"message\":{\"stringValue\":%s},"
+        "\"picture\":{\"integerValue\":\"%d\"},"
         "\"brightness\":{\"integerValue\":\"%u\"},"
         "\"ackSeq\":{\"integerValue\":\"%lld\"},"
         "\"uptimeS\":{\"integerValue\":\"%lld\"},"
@@ -116,7 +124,7 @@ bool remote_build_status(char *out, size_t capacity, const char *project_id,
         "\"fw\":{\"stringValue\":\"" FW_VERSION "\"}}},"
         "\"updateTransforms\":[{\"fieldPath\":\"lastSeen\","
         "\"setToServerValue\":\"REQUEST_TIME\"}]}]}",
-        project_id, (int)df64_get_mode(), escaped,
+        project_id, (int)df64_get_mode(), escaped, (int)df64_get_picture(),
         (unsigned int)df64_get_brightness_percent(),
         (long long)ack_seq, (long long)uptime_s,
         safe_pacing ? "true" : "false");
@@ -216,8 +224,8 @@ bool remote_poll(int64_t now_ms)
         remote_apply(&c);
         last_seq = c.seq;
         applied_flag = true;
-        LOG_INF("App command %lld: mode %d, brightness %d", (long long)c.seq,
-                c.mode, c.brightness);
+        LOG_INF("App command %lld: mode %d, picture %d, brightness %d",
+                (long long)c.seq, c.mode, c.picture, c.brightness);
     }
     return true;
 }

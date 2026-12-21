@@ -2,10 +2,17 @@
 
 A 64x64 LED matrix clock on a **Renesas EK-RA8D2** running **Zephyr**. Four 32x32 HUB75 panels are driven by one
 MikroE Matrix RGB Click (FT900). It shows the time, the weather with the real moon phase, air quality, a
-scrolling message and a few party screens. You can change it from **Telegram** or from the **Рамка** tab of the
+full-screen message, animated pictures (a beating heart, two owls, flowers, a rainbow, a starry night) and a
+birthday screen. The owl on the clock screen wears a scarf when it is cold and goes to sleep at night. You can change it from **Telegram** or from the **Рамка** tab of the
 SoVa Android app, over Wi-Fi.
 
 ![Weather screens](docs/previews/weather_gallery.png)
+
+![The owl: asleep at night, with a scarf in the cold](docs/previews/owl_moods.png)
+
+![Pictures](docs/previews/pictures.png)
+
+![Messages](docs/previews/messages.png)
 
 This is a port of my NECTO Studio project for the Clicker 4 for STM32G4. The drawing code is the same; the platform
 layer, the networking and the threading are new.
@@ -102,8 +109,8 @@ weather and commands.
 ### SoVa app (Рамка tab)
 
 The app writes `digiframe/control` in Firestore. The frame reads it every 2.5 s and applies the command when `seq`
-changes. Every minute, and after each command, the frame writes `digiframe/status` (mode, message, brightness, last
-applied `seq`, firmware version, and server time as `lastSeen`). The app uses that to show whether the frame is online.
+changes. Every minute, and after each command, the frame writes `digiframe/status` (mode, message, picture,
+brightness, last applied `seq`, firmware version, and server time as `lastSeen`). The app uses that to show whether the frame is online.
 
 One-time Firebase setup:
 
@@ -118,7 +125,10 @@ The frame signs in through the Identity Toolkit REST API, keeps the ID token for
 
 ### Telegram
 
-`/clock` `/weather` `/air` `/birthday` `/sports` `/geometry` `/message TEXT` `/mode 0..6` `/brightness 0..100` `/help`
+`/clock` `/weather` `/air` `/birthday` `/picture [heart|owls|flowers|rainbow|stars]` `/heart` `/geometry`
+`/message TEXT` `/mode 0..6` `/brightness 0..100|auto` `/help`
+
+`/picture` without a name shows the next picture. `/heart` is short for `/picture heart`.
 
 The bot is polled every 6 s. Messages from any other chat are ignored.
 
@@ -139,6 +149,14 @@ The bot is polled every 6 s. Messages from any other chat are ignored.
   reports `safePacing` in its status.
 - **Animation.** The clock scene loops all the time (the owl looks around and blinks, stars twinkle, rain and snow
   fall). It follows the time, not the frame count, so it keeps its speed. Periods are in `app_config.h`.
+- **The owl's moods.** From **22:00 to 07:00** the owl lies down on the branch in a nightcap and snores (three z's
+  rise one after another). While it is **colder than 5 °C** outside it wears a red scarf, awake or asleep. Change
+  them in `app_config.h` (`DF64_SLEEP_START_MIN`, `DF64_SLEEP_END_MIN`, `DF64_SCARF_BELOW_X10`).
+- **Message.** The text fills the whole frame. It is word-wrapped and drawn as big as it fits: "HI" in two letters
+  56 pixels tall, a full 64 characters in eight small lines. Each line has its own colour, and nothing moves.
+- **Pictures** (screen 5): a beating heart, two owls on a branch with a heart above them, flowers with a butterfly,
+  a rainbow, and a starry night with the real moon phase and a shooting star. Each changes only a few LEDs per step;
+  the heartbeat moves the heart's outline by one pixel.
 - **Brightness schedule.** Every day the FT900 brightness goes to **1 at 21:00** and **4 at 07:00** (raw 0..255
   levels; the LEDs are very bright). A brightness set from the app or Telegram is a percentage of the current level.
   It lasts until the next 21:00 or 07:00 switch, and then the frame goes back to the schedule. Until the time is known

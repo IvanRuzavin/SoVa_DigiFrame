@@ -200,7 +200,8 @@ and a sequence number.
 | `SET_MODE` | M33 to M85 | screen 0..6 | Telegram or app command |
 | `SET_MESSAGE` | M33 to M85 | up to 64 characters | Telegram or app command |
 | `SET_BRIGHTNESS` | M33 to M85 | 0..100 % | Telegram or app command |
-| `STATE` | M85 to M33 | acknowledged seq, mode, brightness %, FT900 level, safe pacing, message | after each command, and every second |
+| `SET_PICTURE` | M33 to M85 | picture 0..4 | Telegram or app command |
+| `STATE` | M85 to M33 | acknowledged seq, mode, picture, brightness %, FT900 level, safe pacing, message | after each command, and every second |
 
 ### A command, step by step
 
@@ -273,7 +274,7 @@ from before; the busy FT900 then lost bytes and stalled.
 
 ```mermaid
 flowchart TB
-    A["When the last frame is out, at most every 40 ms<br/>(120 ms on scrolling screens)"] --> B["frame_state_get()<br/>clock_local()"]
+    A["When the last frame is out, at most every 40 ms<br/>(120 ms on the birthday screen)"] --> B["frame_state_get()<br/>clock_local()"]
     B --> C["df64_render()<br/>draw the screen into desired[64x64] (RGB565)<br/>and update the brightness schedule"]
     C --> D{"df64_service()<br/>next pixel: desired != shown?"}
     D -- "same" --> D
@@ -296,8 +297,13 @@ are in [`app_config.h`](../firmware/include/app_config.h) (`DF64_OWL_LOOK_MS`, `
 `DF64_RAIN_STEP_MS` and so on). With them the frame runs at about 23 frames a second and the loops use about 60 pixels
 a second, a small part of what the FT900 can take.
 
+From 22:00 to 07:00 the owl sleeps: it lies on the branch in a nightcap and three z's rise one per
+`DF64_ZZZ_STEP_MS`. Below 5 °C (`DF64_SCARF_BELOW_X10`) it wears a scarf.
+
 The screens: `0` clock (time, an owl scene with the real sun and moon position, weather footer), `1` weather,
-`2` air quality, `3` scrolling message, `4` birthday, `5` sports score, `6` panel geometry test. Rendered previews
+`2` air quality, `3` message (word-wrapped over the whole frame, as big as it fits, static), `4` birthday,
+`5` picture (`0` heart, `1` owls, `2` flowers, `3` rainbow, `4` stars, chosen with the `picture` field or
+`/picture`), `6` panel geometry test. Rendered previews
 are in [`docs/previews`](previews).
 
 ## 7. The network thread
@@ -340,7 +346,8 @@ flowchart LR
 
 **Telegram.** The frame polls `getUpdates` and takes one update at a time. Only chat IDs listed in
 `TELEGRAM_ALLOWED_CHAT_ID` are obeyed; other chats are skipped. Commands: `/clock` `/weather` `/air` `/birthday`
-`/sports` `/geometry` `/message TEXT` `/mode 0..6` `/brightness 0..100|auto` `/help`.
+`/picture [heart|owls|flowers|rainbow|stars]` `/heart` `/geometry` `/message TEXT` `/mode 0..6`
+`/brightness 0..100|auto` `/help`.
 
 **The SoVa app.** The app writes `digiframe/control`. The frame signs in with its own Firebase account (the
 Identity Toolkit REST API), keeps the ID token for 50 minutes, reads the document, and applies it when `seq`
