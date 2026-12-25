@@ -290,17 +290,17 @@ flowchart TB
 At most 64 pixels go out per `df64_service()` call, so the thread can check for a new frame or a brightness change
 in between. Brightness is a single FT900 command for all four panels.
 
-The clock scene's animation loops all the time: the owl looks around and blinks, stars twinkle one after another,
+The clock scene's animation loops all the time: the two owls look around and blink together, stars twinkle one after another,
 rain and snow fall, the sun's rays turn. It follows the time since boot (`anim_ms` in `df64_time_t`), not the number
 of frames, so it keeps its speed; if the FT900 falls behind, a step is skipped rather than slowed down. The periods
 are in [`app_config.h`](../firmware/include/app_config.h) (`DF64_OWL_LOOK_MS`, `DF64_STAR_STEP_MS`,
-`DF64_RAIN_STEP_MS` and so on). With them the frame runs at about 23 frames a second and the loops use about 60 pixels
-a second, a small part of what the FT900 can take.
+`DF64_RAIN_STEP_MS` and so on). With them the frame runs at about 23 frames a second and the loops use about 100 pixels
+a second on a clear night (up to about 270 in rain), within what the FT900 can take.
 
-From 22:00 to 07:00 the owl sleeps: it lies on the branch in a nightcap and three z's rise one per
-`DF64_ZZZ_STEP_MS`. Below 5 °C (`DF64_SCARF_BELOW_X10`) it wears a scarf.
+From 22:00 to 07:00 the owls sleep: they lie on the branch in nightcaps and three z's rise above each, one per
+`DF64_ZZZ_STEP_MS`. Below 5 °C (`DF64_SCARF_BELOW_X10`) they wear scarves, each in its own colours.
 
-The screens: `0` clock (time, an owl scene with the real sun and moon position, weather footer), `1` weather,
+The screens: `0` clock (time, a scene with two owls with the real sun and moon position, weather footer), `1` weather,
 `2` air quality, `3` message (word-wrapped over the whole frame, as big as it fits, static), `4` birthday,
 `5` picture (`0` heart, `1` owls, `2` flowers, `3` rainbow, `4` stars, chosen with the `picture` field or
 `/picture`), `6` panel geometry test. Rendered previews

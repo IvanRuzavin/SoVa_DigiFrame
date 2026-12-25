@@ -99,9 +99,9 @@ static void render_drained(const df64_time_t *c, const weather_data_t *w)
     assert(df64_render(c,w,NULL,false));
     drain();
 }
-/* Bedtime 22:00..07:00: the owl lies down in a nightcap (blue, 0x349F)
- * and the z's (cyan, 0x7E7F) rise one by one. Below 5 C it wears the
- * red scarf (0xE8E4). */
+/* Bedtime 22:00..07:00: both owls lie down in nightcaps (big: blue 0x349F,
+ * small: violet 0xA2FD) and the z's (big: cyan 0x7E7F) rise one by one.
+ * Below 5 C both wear scarves (big: aqua 0x07FF, small: rose 0xF810). */
 static void test_owl_moods(void)
 {
     df64_time_t c={0};
@@ -116,11 +116,15 @@ static void test_owl_moods(void)
     c.hour=21; c.minute=59;
     render_drained(&c,&w);
     assert(count_color(0x349FU,0,20,31,44)==0U);       /* no nightcap */
-    assert(count_color(0xE8E4U,0,20,31,46)==0U);       /* 12 C: no scarf */
+    assert(count_color(0xA2FDU,22,20,63,44)==0U);
+    assert(count_color(0xF8C3U,20,19,28,25)>10U);      /* heart between them */
+    assert(count_color(0x07FFU,0,20,31,46)==0U);       /* 12 C: no scarf */
+    assert(count_color(0xF810U,22,20,63,46)==0U);
 
     c.hour=22; c.minute=0; c.anim_ms=0U;               /* asleep, one z */
     render_drained(&c,&w);
     assert(count_color(0x349FU,0,20,31,44)>20U);
+    assert(count_color(0xA2FDU,22,20,63,44)>15U);      /* the small one too */
     {
         unsigned int z1=count_color(0x7E7FU,0,18,40,44);
         c.anim_ms=2U*DF64_ZZZ_STEP_MS;                  /* three z's */
@@ -138,16 +142,19 @@ static void test_owl_moods(void)
 
     w.temperature_x10=49;                               /* 4.9 C: scarf */
     render_drained(&c,&w);
-    assert(count_color(0xE8E4U,0,20,31,46)>10U);
+    assert(count_color(0x07FFU,0,20,31,46)>10U);
+    assert(count_color(0xF810U,22,20,63,46)>10U);
     c.hour=23;                                          /* asleep, still cold */
     render_drained(&c,&w);
-    assert(count_color(0xE8E4U,0,20,31,46)>5U);
+    assert(count_color(0x07FFU,0,20,31,46)>5U);
+    assert(count_color(0xF810U,22,20,63,46)>5U);
     w.temperature_x10=50;                               /* exactly 5 C: none */
     render_drained(&c,&w);
-    assert(count_color(0xE8E4U,0,20,31,46)==0U);
+    assert(count_color(0xF810U,22,20,63,46)==0U);
+    assert(count_color(0x07FFU,0,20,31,46)==0U);
     w.valid=false;                                      /* unknown: none */
     render_drained(&c,&w);
-    assert(count_color(0xE8E4U,0,20,31,46)==0U);
+    assert(count_color(0x07FFU,0,20,31,46)==0U);
 }
 static void lit_rows(int *top, int *bottom)
 {
@@ -379,6 +386,6 @@ int main(void)
     test_owl_moods();
     test_message_layout();
     test_pictures();
-    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, time-based animation, sleeping owl + scarf, full-screen message, pictures, RDY recovery (%d SPI pixels)\n",write_calls);
+    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, time-based animation, two owls sleeping + scarves, full-screen message, pictures, RDY recovery (%d SPI pixels)\n",write_calls);
     return 0;
 }

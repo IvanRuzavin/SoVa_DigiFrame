@@ -194,9 +194,9 @@
 #error "Picture and sleep animation periods must be nonzero"
 #endif
 
-/* The owl's evening, Belgrade time: from DF64_SLEEP_START_MIN (22:00) to
- * DF64_SLEEP_END_MIN (07:00) it lies down on the branch in a nightcap and
- * snores (Zzz). The window may cross midnight. */
+/* The owls' evening, Belgrade time: from DF64_SLEEP_START_MIN (22:00) to
+ * DF64_SLEEP_END_MIN (07:00) they lie down on the branch in nightcaps and
+ * snore (Zzz). The window may cross midnight. */
 #ifndef DF64_SLEEP_START_MIN
 #define DF64_SLEEP_START_MIN (22U * 60U)  /* 22:00 */
 #endif
@@ -207,7 +207,7 @@
 #error "DF64_SLEEP_START_MIN and DF64_SLEEP_END_MIN must be before 24:00"
 #endif
 
-/* The owl wears a scarf while it is colder than this outside, in tenths
+/* The owls wear scarves while it is colder than this outside, in tenths
  * of a degree Celsius (50 = 5.0 C). */
 #ifndef DF64_SCARF_BELOW_X10
 #define DF64_SCARF_BELOW_X10 50

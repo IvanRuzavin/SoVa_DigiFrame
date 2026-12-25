@@ -3,12 +3,12 @@
 A 64x64 LED matrix clock on a **Renesas EK-RA8D2** running **Zephyr**. Four 32x32 HUB75 panels are driven by one
 MikroE Matrix RGB Click (FT900). It shows the time, the weather with the real moon phase, air quality, a
 full-screen message, animated pictures (a beating heart, two owls, flowers, a rainbow, a starry night) and a
-birthday screen. The owl on the clock screen wears a scarf when it is cold and goes to sleep at night. You can change it from **Telegram** or from the **Рамка** tab of the
+birthday screen. Two owls in love live on the clock screen; they wear scarves when it is cold and go to sleep at night. You can change it from **Telegram** or from the **Рамка** tab of the
 SoVa Android app, over Wi-Fi.
 
 ![Weather screens](docs/previews/weather_gallery.png)
 
-![The owl: asleep at night, with a scarf in the cold](docs/previews/owl_moods.png)
+![The two owls: asleep at night, with scarves in the cold](docs/previews/owl_moods.png)
 
 ![Pictures](docs/previews/pictures.png)
 
@@ -147,11 +147,12 @@ The bot is polled every 6 s. Messages from any other chat are ignored.
   FT900 needs about 2 ms per pixel, so a few hundred pixels a second go out. If it
   still needs 3 recoveries before a whole frame gets through, the frame switches itself to safe pacing (100 kHz) and
   reports `safePacing` in its status.
-- **Animation.** The clock scene loops all the time (the owl looks around and blinks, stars twinkle, rain and snow
+- **Animation.** The clock scene loops all the time (the owls look around and blink together, stars twinkle, rain and snow
   fall). It follows the time, not the frame count, so it keeps its speed. Periods are in `app_config.h`.
-- **The owl's moods.** From **22:00 to 07:00** the owl lies down on the branch in a nightcap and snores (three z's
-  rise one after another). While it is **colder than 5 °C** outside it wears a red scarf, awake or asleep. Change
-  them in `app_config.h` (`DF64_SLEEP_START_MIN`, `DF64_SLEEP_END_MIN`, `DF64_SCARF_BELOW_X10`).
+- **The owls' moods.** The big owl and the slightly smaller one do everything together, with a small heart between
+  them. In daytime rain they share an umbrella. From **22:00 to 07:00** they lie down on the branch in nightcaps and
+  snore (three z's rise one after another). While it is **colder than 5 °C** outside they wear scarves, awake or
+  asleep: aqua and yellow for the big owl, rose and white for the small one. Change the times and temperature in `app_config.h` (`DF64_SLEEP_START_MIN`, `DF64_SLEEP_END_MIN`, `DF64_SCARF_BELOW_X10`).
 - **Message.** The text fills the whole frame. It is word-wrapped and drawn as big as it fits: "HI" in two letters
   56 pixels tall, a full 64 characters in eight small lines. Each line has its own colour, and nothing moves.
 - **Pictures** (screen 5): a beating heart, two owls on a branch with a heart above them, flowers with a butterfly,

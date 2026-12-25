@@ -63,8 +63,13 @@ K_MUTEX_DEFINE(df64_state_lock);
 #define MOON_MID    0xC5D2U
 #define MOON_SHADOW 0x2126U
 #define LEAF_LIGHT  0x6DEAU
-#define SCARF_RED   0xE8E4U
-#define SCARF_DARK  0x9862U
+/* Scarves: cool and hot colours no owl feather comes near, so they stand
+ * out even at night brightness. Each has a slightly deeper shadow tone. */
+#define SCARF_AQUA      0x07FFU
+#define SCARF_AQUA_DK   0x0519U
+#define SCARF_ROSE      0xF810U
+#define SCARF_ROSE_DK   0xB00CU
+#define SCARF_YELLOW_DK 0xC5E0U
 #define HEART_RED   0xF8C3U
 #define HEART_DARK  0x9861U
 /* Subtle sky bands; only switch palette at solar phases, not every minute. */
@@ -347,14 +352,19 @@ static unsigned int anim_step(uint32_t period_ms)
     return (unsigned int)(anim_ms() / period_ms);
 }
 
-/* ---- Brown owl on a branch (left side of the scene, x=0..31) ----------
- * Head 14x10 and body 16x10 are separate sprites so only the head moves.
+/* ---- Two brown owls in love on a branch (x=0..36, awake) --------------
+ * The big one on the left, a slightly smaller one (14x16) at its right
+ * wing. They do everything together: one gaze and one blink drive both.
+ * Head and body are separate sprites (big owl: 14x10 and 16x10) so only
+ * the head moves.
  * Night: wide eyes that look left / centre / right and blink.
  * Day:   sleepy half-closed eyes with an occasional slow blink.
- * Rain:  a small pink umbrella above the ear tufts.
- * Cold:  a red knitted scarf (below DF64_SCARF_BELOW_X10).
- * Bedtime (DF64_SLEEP_START_MIN..DF64_SLEEP_END_MIN): lies down on the
- *        branch in a nightcap, eyes shut, and snores "Zzz". */
+ * Rain:  one pink umbrella shared by both; otherwise a small heart
+ *        bobs between them.
+ * Cold:  knitted scarves (below DF64_SCARF_BELOW_X10), aqua and yellow
+ *        for the big owl, rose and white for the small one.
+ * Bedtime (DF64_SLEEP_START_MIN..DF64_SLEEP_END_MIN): both lie down on
+ *        the branch in nightcaps, eyes shut, and snore "Zzz". */
 static const pal_t OWL_PAL[] = {
     {'D',OWL_DARK},{'B',OWL_BROWN},{'L',OWL_TAN},{'F',OWL_FACE},{'O',ORANGE}
 };
@@ -382,6 +392,27 @@ static const char *const OWL_BODY[] = {
     "..DDBBBBBBBBDD..",
     "...DD.O..O.DD...",
 };
+static const char *const SMALL_OWL_HEAD[] = {
+    ".D........D.",
+    ".DDBBBBBBDD.",
+    "BBFFFBBFFFBB",
+    "BF...FF...FB",
+    "BF...FF...FB",
+    "BF...OO...FB",
+    "BFFFFOOFFFFB",
+    ".BBFFFFFFBB.",
+    "..BBBBBBBB..",
+};
+static const char *const SMALL_OWL_BODY[] = {
+    ".DBBLLLLLLBBD.",
+    "DDBLLBLLBLLBDD",
+    "DDBLLLLLLLLBDD",
+    "DDBLBLLBLLLBDD",
+    "DDBLLLLLLLLBDD",
+    ".DBLLBLLBLLBD.",
+    "..DDBBBBBBDD..",
+    "...D.O..O.D...",
+};
 static void owl_eye(int x, int y, int look, bool night, bool closed)
 {
     if (closed) { hline(x, y+1, 4, OWL_DARK); hline(x, y+2, 4, OWL_FACE); return; }
@@ -406,35 +437,85 @@ static void owl_figure(int x, int y, int look, bool night, bool blink)
     owl_eye(hx+2, y+5, look, night, blink);
     owl_eye(hx+8, y+5, look, night, blink);
 }
-/* The scene's branch with a twig and leaves; its top is at row y+20. */
+/* The small owl's eye is 3x3 with a pupil one pixel wide. */
+static void small_owl_eye(int x, int y, int look, bool night, bool closed)
+{
+    if (closed) { hline(x, y+1, 3, OWL_DARK); hline(x, y+2, 3, OWL_FACE); return; }
+    if (night) {
+        box_fill(x, y, 3, 3, YELLOW);
+        box_fill(x+1+look, y, 1, 2, BLACK);
+    } else {
+        hline(x, y, 3, OWL_BROWN);               /* heavy lid */
+        hline(x, y+1, 3, YELLOW);
+        put_pixel(x+1, y+1, BLACK);
+        hline(x, y+2, 3, OWL_FACE);
+    }
+}
+/* The small owl, 14x16. Same (x,y) convention as owl_figure: its feet are
+ * on row y+19, so both owls sit on one branch with the same y. */
+static void small_owl_figure(int x, int y, int look, bool night, bool blink)
+{
+    int hx = x + 1 + look;
+    sprite(SMALL_OWL_BODY, 8, x, y+12, OWL_PAL, 5);
+    sprite(SMALL_OWL_HEAD, 9, hx, y+4, OWL_PAL, 5);
+    small_owl_eye(hx+2, y+7, look, night, blink);
+    small_owl_eye(hx+7, y+7, look, night, blink);
+}
+/* The scene's branch with a twig and leaves; its top is at row y+20. Long
+ * enough for both owls, awake or lying down. */
 static void owl_branch(int y)
 {
-    box_fill(0, y+20, 31, 2, BARK);
-    hline(0, y+22, 28, BARK_DARK);
-    hline(24, y+19, 3, BARK); put_pixel(27, y+18, BARK);
-    box_fill(27, y+16, 3, 2, LEAF); put_pixel(30, y+16, LEAF_LIGHT);
+    box_fill(0, y+20, 60, 2, BARK);
+    hline(0, y+22, 57, BARK_DARK);
+    hline(56, y+19, 3, BARK); put_pixel(59, y+18, BARK);
+    box_fill(59, y+16, 3, 2, LEAF); put_pixel(62, y+16, LEAF_LIGHT);
     box_fill(1, y+18, 3, 2, LEAF); put_pixel(2, y+17, LEAF_LIGHT);
 }
-/* Knitted scarf: red with a white stripe every 4 stitches. */
-static uint16_t scarf_color(int i, bool shadow)
+/* Knitted scarf: a base colour with a stripe every 4 stitches. */
+typedef struct { uint16_t base, base_dk, stripe, stripe_dk; } scarf_t;
+static const scarf_t BIG_SCARF   = { SCARF_AQUA, SCARF_AQUA_DK, YELLOW, SCARF_YELLOW_DK };
+static const scarf_t SMALL_SCARF = { SCARF_ROSE, SCARF_ROSE_DK, WHITE, MOON_MID };
+static uint16_t scarf_color(const scarf_t *s, int i, bool shadow)
 {
-    if ((i & 3) == 2) return shadow ? GRAY : WHITE;
-    return shadow ? SCARF_DARK : SCARF_RED;
+    if ((i & 3) == 2) return shadow ? s->stripe_dk : s->stripe;
+    return shadow ? s->base_dk : s->base;
+}
+/* Wrapped round the neck of a sitting owl, `w` pixels from (x,y). */
+static void scarf_wrap(const scarf_t *s, int x, int y, int w)
+{
+    int i;
+    for (i = 0; i < w; ++i) {
+        put_pixel(x+i, y, scarf_color(s, i, false));
+        put_pixel(x+i, y+1, scarf_color(s, i, true));
+    }
+}
+/* Round the neck of a lying owl: upright, `h` pixels from (x,y). */
+static void scarf_collar(const scarf_t *s, int x, int y, int h)
+{
+    int i;
+    for (i = 0; i < h; ++i) {
+        put_pixel(x, y+i, scarf_color(s, i, false));
+        put_pixel(x+1, y+i, scarf_color(s, i, true));
+    }
 }
 /* The loose end, 3 px wide, hanging down `len` rows from (x,y), fringed. */
-static void scarf_tail(int x, int y, int len)
+static void scarf_tail(const scarf_t *s, int x, int y, int len)
 {
     int r;
     for (r = 0; r < len; ++r) {
-        uint16_t c = scarf_color(r + 1, false);
+        uint16_t c = scarf_color(s, r + 1, false);
         put_pixel(x, y+r, c); put_pixel(x+1, y+r, c);
-        put_pixel(x+2, y+r, scarf_color(r + 1, true));
+        put_pixel(x+2, y+r, scarf_color(s, r + 1, true));
     }
-    put_pixel(x, y+len, SCARF_RED); put_pixel(x+2, y+len, SCARF_DARK);
+    put_pixel(x, y+len, s->base); put_pixel(x+2, y+len, s->base_dk);
 }
-static void draw_owl(int x, int y, bool night, bool umbrella, bool scarf)
+/* Both owls awake, side by side; (x,y) is the big owl's. */
+static void draw_owls(int x, int y, bool night, bool umbrella, bool scarf)
 {
     static const signed char gaze[6] = { 0, -1, -1, 0, 1, 1 };
+    static const char *const heart[] = { "RR.RR", "RRRRR", ".RRR.", "..R.." };
+    static const pal_t heart_pal[] = { {'R',HEART_RED} };
+    int sx = x + 16;                              /* the small owl */
     int look = 0;
     bool blink;
     if (night) {
@@ -449,25 +530,26 @@ static void draw_owl(int x, int y, bool night, bool umbrella, bool scarf)
 
     owl_branch(y);                                /* talons grip it */
     owl_figure(x, y, look, night, blink);
+    small_owl_figure(sx, y, look, night, blink);
 
     if (scarf) {
-        int i;
         /* Wrapped round the neck, the end hanging over the belly. */
-        for (i = 0; i < 12; ++i) {
-            put_pixel(x+2+i, y+10, scarf_color(i, false));
-            put_pixel(x+2+i, y+11, scarf_color(i, true));
-        }
-        scarf_tail(x+9, y+12, 4);
+        scarf_wrap(&BIG_SCARF, x+2, y+10, 12);
+        scarf_tail(&BIG_SCARF, x+9, y+12, 4);
+        scarf_wrap(&SMALL_SCARF, sx+2, y+12, 10);
+        scarf_tail(&SMALL_SCARF, sx+8, y+14, 3);
     }
     if (umbrella) {
-        box_fill(x+17, y-1, 1, 12, GRAY);         /* handle beside the owl */
-        put_pixel(x+16, y+10, GRAY);
+        int i;
+        box_fill(x+16, y-1, 1, 13, GRAY);         /* handle between them */
         /* Two-row canopy at y-3..y-2 stays below the seconds bar. */
-        hline(x+6, y-3, 15, PINK);
-        hline(x+3, y-2, 21, PINK);
-        put_pixel(x+8, y-2, PURPLE); put_pixel(x+13, y-2, PURPLE);
-        put_pixel(x+18, y-2, PURPLE);
-        put_pixel(x+3, y-1, PURPLE); put_pixel(x+23, y-1, PURPLE);
+        hline(x+3, y-3, 25, PINK);
+        hline(x, y-2, 31, PINK);
+        for (i = 5; i < 30; i += 5) put_pixel(x+i, y-2, PURPLE);
+        put_pixel(x, y-1, PURPLE); put_pixel(x+30, y-1, PURPLE);
+    } else {
+        int bob = (int)(anim_step(DF64_HEART_BEAT_MS / 2U) & 1U);
+        sprite(heart, 4, x+16, y-2+bob, heart_pal, 1);
     }
 }
 /* A "z" n x n pixels, top-left at (x,y). */
@@ -478,10 +560,12 @@ static void zee(int x, int y, int n, uint16_t c)
     hline(x, y+n-1, n, c);
     for (i = 1; i < n-1; ++i) put_pixel(x+n-1-i, y+i, c);
 }
-/* The owl asleep: lying on its belly along the branch, head on the left,
- * a striped nightcap whose tip flops over to a pompom, and three z's that
- * rise one after another. The branch top is at row y+20, like draw_owl. */
-static void draw_sleeping_owl(int x, int y, bool scarf)
+/* The big owl asleep: lying on its belly along the branch, head on the
+ * left, a striped nightcap whose tip flops over to a pompom. The branch
+ * top is at row y+20, like draw_owls. */
+static const pal_t BIG_CAP_PAL[] = { {'C',BLUE},{'S',CYAN},{'W',MOON_LIGHT} };
+static const pal_t SMALL_CAP_PAL[] = { {'C',PURPLE},{'S',PINK},{'W',MOON_LIGHT} };
+static void big_owl_asleep(int x, int y, bool scarf)
 {
     static const char *const body[] = {
         "....BBBBBBBBBB......",
@@ -515,13 +599,8 @@ static void draw_sleeping_owl(int x, int y, bool scarf)
         ".....CCCCCCCCSCCC",
         ".....WWWWWWWWWWWW",
     };
-    static const pal_t cap_pal[] = {
-        {'C',BLUE},{'S',CYAN},{'W',MOON_LIGHT}
-    };
-    unsigned int z = anim_step(DF64_ZZZ_STEP_MS) % 4U;
     int i;
 
-    owl_branch(y);
     sprite(body, 9, x+8, y+11, OWL_PAL, 5);
     sprite(head, 8, x, y+12, OWL_PAL, 5);
     for (i = 0; i < 2; ++i) {                     /* eyes shut: two arcs */
@@ -530,21 +609,75 @@ static void draw_sleeping_owl(int x, int y, bool scarf)
         hline(ex+1, y+15, 2, OWL_DARK);
     }
     put_pixel(x+2, y+16, PINK); put_pixel(x+11, y+16, PINK);   /* cheeks */
-    sprite(cap, 8, x-4, y+5, cap_pal, 3);
-
+    sprite(cap, 8, x-4, y+5, BIG_CAP_PAL, 3);
     if (scarf) {
         /* Round the neck between head and body, the end over the branch. */
-        for (i = 0; i < 7; ++i) {
-            put_pixel(x+13, y+13+i, scarf_color(i, false));
-            put_pixel(x+14, y+13+i, scarf_color(i, true));
-        }
-        scarf_tail(x+15, y+18, 5);
+        scarf_collar(&BIG_SCARF, x+13, y+13, 7);
+        scarf_tail(&BIG_SCARF, x+15, y+18, 5);
     }
+}
+/* The small owl asleep in the same pose, 22 px long. */
+static void small_owl_asleep(int x, int y, bool scarf)
+{
+    static const char *const body[] = {
+        "...BBBBBBBB....",
+        ".BBBBDBBBDBBB..",
+        "BBDBBBBBBBBBBDD",
+        "BBBBBBDBBBDBBDD",
+        "BBLLLLLLLLBBBD.",
+        "BLLBLLBLLLLBD..",
+        ".LLLLLLLLLLD...",
+        "..DDDDDDDDD....",
+    };
+    static const char *const head[] = {
+        ".BBBBBBBBBB.",
+        "BFFFFBBFFFFB",
+        "BFFFFFFFFFFB",
+        "BFFFFFFFFFFB",
+        "BFFFFOOFFFFB",
+        ".BFFFOOFFFB.",
+        "..BBBBBBBB..",
+    };
+    /* Placed at (x-3, y+7); the brim lies on the head's top row. */
+    static const char *const cap[] = {
+        "...CCC........",
+        ".CCSCCCC......",
+        "WW..CCSCCC....",
+        "WW...CCCSCCC..",
+        ".....CCCCSCCC.",
+        "....CCCCCCSCCC",
+        "....WWWWWWWWWW",
+    };
+    int i;
 
-    /* z, zZ, zZZ, ZZ: each a step, rising up and to the right. */
-    if (z <= 2U) zee(x+15, y+8, 3, CYAN);
-    if (z >= 1U) zee(x+18, y+3, 4, CYAN);
-    if (z >= 2U) zee(x+22, y-2, 5, CYAN);
+    sprite(body, 8, x+7, y+12, OWL_PAL, 5);
+    sprite(head, 7, x, y+13, OWL_PAL, 5);
+    for (i = 0; i < 2; ++i) {                     /* eyes shut: two arcs */
+        int ex = x + 2 + i*5;
+        put_pixel(ex, y+15, OWL_DARK); put_pixel(ex+2, y+15, OWL_DARK);
+        put_pixel(ex+1, y+16, OWL_DARK);
+    }
+    put_pixel(x+2, y+17, PINK); put_pixel(x+9, y+17, PINK);    /* cheeks */
+    sprite(cap, 7, x-3, y+7, SMALL_CAP_PAL, 3);
+    if (scarf) {
+        scarf_collar(&SMALL_SCARF, x+11, y+14, 6);
+        scarf_tail(&SMALL_SCARF, x+13, y+18, 4);
+    }
+}
+static void draw_sleeping_owls(int x, int y, bool scarf)
+{
+    unsigned int z = anim_step(DF64_ZZZ_STEP_MS) % 4U;
+    int sx = x + 29;                              /* the small owl */
+
+    owl_branch(y);
+    big_owl_asleep(x, y, scarf);
+    small_owl_asleep(sx, y, scarf);
+
+    /* z, zZ, zZZ, ZZ: each a step, rising up and to the right. Both snore
+     * in time; the small owl's z's are smaller and stay left of the moon. */
+    if (z <= 2U) { zee(x+15, y+8, 3, CYAN); zee(sx+11, y+8, 3, PINK); }
+    if (z >= 1U) { zee(x+18, y+3, 4, CYAN); zee(sx+13, y+4, 3, PINK); }
+    if (z >= 2U) { zee(x+22, y-2, 5, CYAN); zee(sx+14, y-1, 4, PINK); }
 }
 static bool owl_bedtime(const df64_time_t *t)
 {
@@ -638,7 +771,7 @@ static void background_sky(scene_phase_t phase,sky_weather_t weather)
     (void)weather;
     /* User-requested minimalist scene: no colored sky bands.
      * Keep the illustration area neutral so weather objects, stars, moon,
-     * sun, clouds and the cat stand out cleanly on the matrix. */
+     * sun, clouds and the owls stand out cleanly on the matrix. */
     for(y=20;y<=44;++y) hline(0,y,64,BLACK);
 }
 /* ---- Moon with the real phase for today's date ----------------------
@@ -713,7 +846,7 @@ static int sun_height(const df64_time_t *t,const weather_data_t *w,
 static void twinkling_stars(void)
 {
     static const signed char st[7][2] = {
-        {34,22},{41,31},{29,34},{59,39},{37,40},{61,22},{26,25} };
+        {39,22},{42,30},{48,36},{59,36},{39,38},{62,21},{47,24} };
     unsigned int beat = anim_step(DF64_STAR_STEP_MS), i;
     /* Each star brightens once per 8 steps, the stars out of step with
      * each other, so some star is always twinkling. */
@@ -737,7 +870,7 @@ static void rain_drops(bool snow)
     /* Every drop falls one pixel per step through a 13-pixel band and
      * starts again at the top; snowflakes also sway left and right. */
     for (i = 0; i < 7U; ++i) {
-        int x = 33 + (int)i * 4;
+        int x = 38 + (int)i * 4;
         int y = 30 + (int)((i*5U + beat) % 13U);
         if (snow) {
             put_pixel(x + (int)(((beat / 2U) + i) & 1U), y, WHITE);
@@ -754,24 +887,24 @@ static void scene(const df64_time_t *t,const weather_data_t *w)
     bool night=(phase==SCENE_NIGHT || phase==SCENE_DUSK);
     bool wet=(weather==WX_RAIN || weather==WX_SNOW);
     background_sky(phase,weather);
-    /* Right half (x>=26) is sky; the owl and branch own the left half. */
+    /* The owls own x<=36; the sky is drawn first, to the right of them. */
     if(night) {
         twinkling_stars();
-        moon_icon(50,27,t);
-        if(weather==WX_OVERCAST || wet) sky_cloud(38,31,DARK_PURPLE);
+        moon_icon(56,27,t);
+        if(weather==WX_OVERCAST || wet) sky_cloud(44,31,DARK_PURPLE);
     } else if(weather==WX_CLEAR) {
-        sun_icon(44,sun_height(t,w,phase));
-        sky_cloud(27,29,GRAY);
+        sun_icon(51,sun_height(t,w,phase));
+        sky_cloud(37,29,GRAY);
     } else if(weather==WX_PARTLY) {
-        sun_icon(44,sun_height(t,w,phase));
-        sky_cloud(31,32,GRAY);
+        sun_icon(51,sun_height(t,w,phase));
+        sky_cloud(40,32,GRAY);
     } else {
-        sky_cloud(42,21,GRAY);
-        sky_cloud(29,27,wet ? DIM : GRAY);
+        sky_cloud(46,21,GRAY);
+        sky_cloud(38,27,wet ? DIM : GRAY);
     }
     if(wet) rain_drops(weather==WX_SNOW);
-    if(owl_bedtime(t)) draw_sleeping_owl(4,22,cold_outside(w));
-    else draw_owl(6,22,night,!night && weather==WX_RAIN,cold_outside(w));
+    if(owl_bedtime(t)) draw_sleeping_owls(4,22,cold_outside(w));
+    else draw_owls(6,22,night,!night && weather==WX_RAIN,cold_outside(w));
 }
 /* Bottom-right 17x16 corner (x=47..63, y=48..63): 3-letter month on top,
  * US AQI value below it, both right-aligned. 3 glyphs = 17 px wide. */
