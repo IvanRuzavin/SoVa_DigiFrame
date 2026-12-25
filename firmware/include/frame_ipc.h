@@ -21,7 +21,7 @@
 #include "digiframe64.h"
 #include "weather_data.h"
 
-#define FRAME_IPC_VERSION 2U
+#define FRAME_IPC_VERSION 3U
 #define FRAME_IPC_ENDPOINT "frame"
 
 enum frame_msg_type {
@@ -52,7 +52,7 @@ struct frame_screen_state {
     uint8_t brightness_level;     /* raw FT900 level now in use */
     uint8_t safe_pacing;
     uint8_t picture;              /* df64_picture_t */
-    char message[DF64_MESSAGE_MAX + 1U];
+    char message[DF64_MESSAGE_BYTES + 1U];   /* UTF-8 */
 };
 
 struct frame_msg {
@@ -63,7 +63,7 @@ struct frame_msg {
         weather_data_t weather;
         air_data_t air;
         int32_t mode;
-        char message[DF64_MESSAGE_MAX + 1U];
+        char message[DF64_MESSAGE_BYTES + 1U];   /* UTF-8 */
         uint8_t brightness_percent;
         uint8_t picture;
         struct frame_screen_state state;

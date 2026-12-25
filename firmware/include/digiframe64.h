@@ -42,7 +42,9 @@ typedef struct {
     uint32_t anim_ms;
 } df64_time_t;
 
-#define DF64_MESSAGE_MAX 64U
+/* Messages are UTF-8: Latin and Russian letters, digits, punctuation. */
+#define DF64_MESSAGE_MAX 64U                       /* characters */
+#define DF64_MESSAGE_BYTES (2U * DF64_MESSAGE_MAX)  /* UTF-8, without the 0 */
 
 /* Thread safe: the network thread (Telegram, SoVa app) calls these while
  * the display thread renders. */

@@ -8,6 +8,7 @@
 #include "telegram_control.h"
 #include "digiframe64.h"
 #include "esp_at_net.h"
+#include "utf8_text.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -165,9 +166,17 @@ static bool json_string(parser_t *p, int id, char *out, size_t cap)
         if (c=='\\') {
             c=p->src[pos++];
             if (c=='u') {
-                /* Display's 5x7 font is ASCII only. */
-                pos+=4;
-                c='?';
+                const char *q=p->src+pos;
+                uint32_t cp;
+                char buf[4];
+                size_t len;
+                if (!utf8_json_unicode(&q,&cp)) return false;
+                pos=(int)(q-p->src);
+                len=utf8_put(cp,buf);
+                if (used+len >=cap) return false;
+                memcpy(out+used,buf,len);
+                used+=len;
+                continue;
             } else if (c=='n' || c=='r' || c=='t') c=' ';
         }
         if (used+1U >=cap) return false;
@@ -388,7 +397,10 @@ static bool chat_ok(const char *s)
 }
 bool telegram_poll_once(const char *bot_token,const char *allowed_chat_id)
 {
-    char path[200],cmd[100],reply[130];
+    /* "/message " and 64 characters of up to 4 bytes, with room to spare:
+     * a longer text is cut by the display, not lost. */
+    static char cmd[1024];
+    char path[200],reply[130];
     int http_status=0;
     int64_t next=0;
     tg_update_result_t kind;

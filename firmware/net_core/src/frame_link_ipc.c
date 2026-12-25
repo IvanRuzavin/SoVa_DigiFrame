@@ -11,6 +11,7 @@
  * computed.
  */
 #include "frame_ipc.h"
+#include "utf8_text.h"
 #include "frame_link.h"
 #include "clock.h"
 #include "digiframe64.h"
@@ -220,7 +221,8 @@ void df64_set_message(const char *message)
         return;
     }
     k_mutex_lock(&send_lock, K_FOREVER);
-    (void)snprintf(tx_msg.body.message, sizeof(tx_msg.body.message), "%s", message);
+    message_clean(tx_msg.body.message, sizeof(tx_msg.body.message),
+                  DF64_MESSAGE_MAX, message);
     send_command(FRAME_MSG_SET_MESSAGE, sizeof(tx_msg.body.message));
 }
 
@@ -315,7 +317,7 @@ static void ep_received(const void *data, size_t len, void *priv)
     }
     k_spinlock_key_t key = k_spin_lock(&mirror_lock);
     mirror = msg->body.state;
-    mirror.message[DF64_MESSAGE_MAX] = '\0';
+    mirror.message[DF64_MESSAGE_BYTES] = '\0';
     k_spin_unlock(&mirror_lock, key);
     k_sem_give(&state_sem);
 }

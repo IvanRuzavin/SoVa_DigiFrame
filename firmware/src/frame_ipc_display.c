@@ -105,10 +105,10 @@ static void ep_received(const void *data, size_t len, void *priv)
         break;
     case FRAME_MSG_SET_MESSAGE:
         if (body_fits(len, sizeof(msg->body.message))) {
-            char text[DF64_MESSAGE_MAX + 1U];
+            char text[DF64_MESSAGE_BYTES + 1U];
 
             memcpy(text, msg->body.message, sizeof(text));
-            text[DF64_MESSAGE_MAX] = '\0';
+            text[DF64_MESSAGE_BYTES] = '\0';
             df64_set_message(text);
             command = true;
         }

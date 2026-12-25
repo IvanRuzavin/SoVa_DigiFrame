@@ -1,5 +1,6 @@
 #include "remote_control.h"
 #include "json_lite.h"
+#include "utf8_text.h"
 #include "app_config.h"
 
 #include <stdio.h>
@@ -62,13 +63,8 @@ bool remote_parse_control(const char *json, remote_control_t *out)
     if (f && (v = json_member(f, "stringValue")) != NULL) {
         char tmp[4 * (DF64_MESSAGE_MAX + 1U)];
         if (json_string(v, tmp, sizeof(tmp))) {
-            /* The display shows at most DF64_MESSAGE_MAX characters. */
-            size_t n = strlen(tmp);
-            if (n > DF64_MESSAGE_MAX) {
-                n = DF64_MESSAGE_MAX;
-            }
-            memcpy(out->message, tmp, n);
-            out->message[n] = '\0';
+            message_clean(out->message, sizeof(out->message),
+                          DF64_MESSAGE_MAX, tmp);
             out->has_message = true;
         }
     }
@@ -102,8 +98,8 @@ void remote_apply(const remote_control_t *c)
 bool remote_build_status(char *out, size_t capacity, const char *project_id,
                          int64_t ack_seq, int64_t uptime_s, bool safe_pacing)
 {
-    char message[DF64_MESSAGE_MAX + 1U];
-    char escaped[8 * (DF64_MESSAGE_MAX + 1U)];
+    char message[DF64_MESSAGE_BYTES + 1U];
+    char escaped[2U * DF64_MESSAGE_BYTES + 4U];
     int n;
 
     df64_get_message(message, sizeof(message));

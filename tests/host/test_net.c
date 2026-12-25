@@ -9,6 +9,7 @@
 #include "digiframe64.h"
 #include "json_lite.h"
 #include "remote_control.h"
+#include "utf8_text.h"
 
 static void test_clock(void)
 {
@@ -63,12 +64,51 @@ static void test_json(void)
     /* Keys inside nested objects are not members of the outer one. */
     assert(json_member(doc, "x") == NULL);
     assert(json_string(json_member(doc, "b"), buf, sizeof(buf)));
-    assert(strcmp(buf, "hi \"there\" ?A") == 0);
+    assert(strcmp(buf, "hi \"there\" \303\251A") == 0);
     assert(json_int64(json_member(doc, "n"), &n) && n == -42);
     assert(!json_string(json_member(doc, "b"), buf, 4));   /* too small */
 
     assert(json_escape("say \"hi\"\n", buf, sizeof(buf)));
     assert(strcmp(buf, "\"say \\\"hi\\\"\\u000a\"") == 0);
+}
+
+/* Russian text is given as UTF-8 octal escapes to keep this file ASCII. */
+static void test_utf8(void)
+{
+    char out[DF64_MESSAGE_BYTES + 1U], longtext[3U * 100U + 1U], buf[16];
+    size_t i;
+
+    /* Every Russian letter survives and has the right capital. */
+    for (i = 0; i < 33U; ++i) {
+        uint32_t low = i < 32U ? 0x430U + i : 0x451U;
+        const char *q = out;
+        buf[utf8_put(low, buf)] = '\0';
+        message_clean(out, sizeof(out), DF64_MESSAGE_MAX, buf);
+        assert(strcmp(out, buf) == 0);
+        message_upper(out);
+        assert(utf8_next(&q) == (i < 32U ? 0x410U + i : 0x401U) && *q == '\0');
+    }
+    /* Guillemets, a long dash, an ellipsis; an emoji is one '?'. */
+    message_clean(out, sizeof(out), DF64_MESSAGE_MAX,
+                  "\302\253a\302\273 \342\200\224 b\342\200\246 \360\237\246\211\n!");
+    assert(strcmp(out, "\"a\" - b... ? !") == 0);
+    /* 100 letters: cut to 64 characters, not to 64 bytes. */
+    for (i = 0; i < 100U; ++i) memcpy(longtext + 2U*i, "\320\226", 2U);
+    longtext[200] = '\0';
+    message_clean(out, sizeof(out), DF64_MESSAGE_MAX, longtext);
+    assert(strlen(out) == DF64_MESSAGE_BYTES);
+    message_clean(out, 6U, DF64_MESSAGE_MAX, longtext);     /* no half letter */
+    assert(strlen(out) == 4U);
+    /* Broken UTF-8: no overrun, no garbage. */
+    message_clean(out, sizeof(out), DF64_MESSAGE_MAX, "\320");
+    assert(strcmp(out, "?") == 0);
+    message_clean(out, sizeof(out), DF64_MESSAGE_MAX, "\377a\342\200");
+    assert(strcmp(out, "?a?") == 0);
+    /* JSON: raw UTF-8, a surrogate pair, a lone surrogate, bad hex. */
+    assert(json_string("\"\320\226\\ud83e\\udd89\\ud83e!\"", buf, sizeof(buf)));
+    assert(strcmp(buf, "\320\226\360\237\246\211?!") == 0);
+    assert(!json_string("\"\\u04\"", buf, sizeof(buf)));
+    assert(!json_string("\"\\u0416\"", buf, 2U));
 }
 
 static void test_remote(void)
@@ -92,7 +132,7 @@ static void test_remote(void)
     assert(c.mode == DF64_MESSAGE);
     assert(c.picture == DF64_PIC_FLOWERS);
     assert(c.brightness == REMOTE_BRIGHTNESS_AUTO);
-    assert(c.has_message && strcmp(c.message, "?????? Sova!") == 0);
+    assert(c.has_message && strcmp(c.message, "\320\237\321\200\320\270\320\262\320\265\321\202 Sova!") == 0);
 
     /* Out-of-range mode is ignored, brightness is clamped, no seq = no-op. */
     assert(remote_parse_control(
@@ -110,9 +150,9 @@ static void test_remote(void)
     assert(df64_get_mode() == DF64_MESSAGE);
     assert(df64_get_picture() == DF64_PIC_FLOWERS);
     {
-        char msg[DF64_MESSAGE_MAX + 1U];
+        char msg[DF64_MESSAGE_BYTES + 1U];
         df64_get_message(msg, sizeof(msg));
-        assert(strcmp(msg, "?????? SOVA!") == 0);
+        assert(strcmp(msg, "\320\237\320\240\320\230\320\222\320\225\320\242 SOVA!") == 0);
     }
 
     assert(remote_parse_signin("{\"kind\":\"x\",\"idToken\":\"eyJabc.def\",\"expiresIn\":\"3600\"}",
@@ -120,6 +160,15 @@ static void test_remote(void)
     assert(strcmp(token, "eyJabc.def") == 0);
     assert(!remote_parse_signin("{\"error\":{\"message\":\"INVALID_PASSWORD\"}}", token, sizeof(token)));
 
+    /* The longest Russian message goes back to the app whole. */
+    {
+        char text[DF64_MESSAGE_BYTES + 1U];
+        for (size_t i = 0; i < DF64_MESSAGE_MAX; ++i) memcpy(text + 2U*i, "\320\226", 2U);
+        text[DF64_MESSAGE_BYTES] = '\0';
+        df64_set_message(text);
+        assert(remote_build_status(body, sizeof(body), "sova-test", 17, 3600, false));
+        assert(strstr(body, text));
+    }
     df64_set_message("a \"quoted\" note");
     assert(remote_build_status(body, sizeof(body), "sova-test", 17, 3600, false));
     assert(strstr(body, "documents/digiframe/status\""));
@@ -136,6 +185,7 @@ int main(void)
     assert(df64_init());
     test_clock();
     test_json();
+    test_utf8();
     test_remote();
     printf("PASS: clock + EU summer time, JSON helpers, Firestore control/status protocol\n");
     return 0;

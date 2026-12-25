@@ -11,6 +11,7 @@
 #include "digiframe64.h"
 #include "app_config.h"
 #include "matrixrgb.h"
+#include "utf8_text.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -106,7 +107,7 @@ static unsigned int scan_cursor = 0U;
 static uint32_t frame_number = 0U;
 static uint32_t anim_now = 0U;   /* ms since boot, set by df64_render() */
 static df64_mode_t current_mode = DF64_CLOCK;
-static char message_text[DF64_MESSAGE_MAX + 1U] = "HELLO FROM SOVA!";
+static char message_text[DF64_MESSAGE_BYTES + 1U] = "HELLO FROM SOVA!";
 static bool safe_pacing = false;
 static unsigned int failures_since_canvas = 0U;
 static df64_picture_t current_picture = DF64_PIC_HEART;
@@ -230,11 +231,65 @@ static const font_glyph_t glyphs[] = {
     {'+', {0,4,4,31,4,4,0}}, {'*',{0,21,14,31,14,21,0}},
     {'=',{0,0,31,0,31,0,0}}, {'\'',{4,4,8,0,0,0,0}},
     {',',{0,0,0,0,12,4,8}}, {'(',{2,4,8,8,8,4,2}},
-    {')',{8,4,2,2,2,4,8}}
+    {')',{8,4,2,2,2,4,8}}, {'"',{10,10,10,0,0,0,0}}
 };
+/* Russian capitals U+0410..U+042F in Unicode order, then U+0401 (IO). The
+ * drawing code sees them as one-byte codes from FONT_RU up. */
+#define FONT_RU 0x80U
+static const uint8_t glyphs_ru[33][7] = {
+    {14,17,17,31,17,17,17},   /* A */
+    {31,16,16,30,17,17,30},   /* B */
+    {30,17,17,30,17,17,30},   /* V */
+    {31,16,16,16,16,16,16},   /* G */
+    {6,10,10,10,10,31,17},    /* D */
+    {31,16,16,30,16,16,31},   /* E */
+    {21,21,21,14,21,21,21},   /* ZH */
+    {14,17,1,6,1,17,14},      /* Z */
+    {17,17,19,21,25,17,17},   /* I */
+    {10,4,17,19,21,25,17},    /* SHORT I */
+    {17,18,20,24,20,18,17},   /* K */
+    {7,9,9,9,9,9,17},         /* L */
+    {17,27,21,21,17,17,17},   /* M */
+    {17,17,17,31,17,17,17},   /* N */
+    {14,17,17,17,17,17,14},   /* O */
+    {31,17,17,17,17,17,17},   /* P */
+    {30,17,17,30,16,16,16},   /* R */
+    {15,16,16,16,16,16,15},   /* S */
+    {31,4,4,4,4,4,4},         /* T */
+    {17,17,17,15,1,17,14},    /* U */
+    {4,14,21,21,21,14,4},     /* F */
+    {17,17,10,4,10,17,17},    /* KH */
+    {18,18,18,18,18,31,1},    /* TS */
+    {17,17,17,15,1,1,1},      /* CH */
+    {21,21,21,21,21,21,31},   /* SH */
+    {21,21,21,21,21,31,1},    /* SHCH */
+    {24,8,8,14,9,9,14},       /* HARD SIGN */
+    {17,17,17,25,21,21,25},   /* YERU */
+    {16,16,16,30,17,17,30},   /* SOFT SIGN */
+    {30,1,1,15,1,1,30},       /* E (reversed) */
+    {18,21,21,29,21,21,18},   /* YU */
+    {15,17,17,15,5,9,17},     /* YA */
+    {10,0,31,16,30,16,31},    /* IO */
+};
+/* One font code per character of an upper-case UTF-8 message, so that the
+ * layout can count characters. Returns the number of characters. */
+static size_t font_codes(const char *utf8, char *out, size_t capacity)
+{
+    size_t n = 0U;
+    while (*utf8 && n + 1U < capacity) {
+        uint32_t cp = utf8_next(&utf8);
+        if (cp >= 0x410U && cp <= 0x42FU) cp = FONT_RU + (cp - 0x410U);
+        else if (cp == 0x401U) cp = FONT_RU + 32U;
+        else if (cp >= 0x80U) cp = '?';
+        out[n++] = (char)cp;
+    }
+    out[n] = '\0';
+    return n;
+}
 static const uint8_t *font_rows(char ch)
 {
-    unsigned int k;
+    unsigned int k, code = (unsigned char)ch;
+    if (code >= FONT_RU && code < FONT_RU + 33U) return glyphs_ru[code - FONT_RU];
     for (k=0; k<sizeof(glyphs)/sizeof(glyphs[0]); ++k)
         if (glyphs[k].ch == ch) return glyphs[k].bit_rows;
     return glyphs[0].bit_rows;
@@ -1048,13 +1103,16 @@ static void message_screen(void)
         PINK, CYAN, YELLOW, GREEN, ORANGE, PURPLE, BLUE, WHITE
     };
     msg_line_t lines[MSG_MAX_LINES];
+    char text[DF64_MESSAGE_MAX + 1U];
     int sx, sy = 1, n = -1, i, free_rows;
+
+    (void)font_codes(message_text, text, sizeof(text));
 
     for (sx = 4; sx >= 1 && n < 0; --sx) {
         int cols = (64 + sx) / (6 * sx);
         int rows = (64 + sx) / (8 * sx);           /* at sy == sx */
         if (rows > MSG_MAX_LINES) rows = MSG_MAX_LINES;
-        n = wrap_message(message_text, cols, rows, sx == 1, lines);
+        n = wrap_message(text, cols, rows, sx == 1, lines);
         if (n >= 0) {
             int sy_max = 2 * sx;
             sy = n > 0 ? 64 / (8 * n - 1) : 1;      /* n lines, gaps of sy */
@@ -1072,7 +1130,7 @@ static void message_screen(void)
         uint16_t c = colors[i % (int)(sizeof(colors) / sizeof(colors[0]))];
         int k;
         for (k = 0; k < lines[i].len; ++k) {
-            char ch = message_text[lines[i].start + k];
+            char ch = text[lines[i].start + k];
             if (sx >= 2)                          /* one-pixel depth shadow */
                 draw_char_xy(ch, x + k*6*sx + 1, y + 1, sx, sy, shade565(c));
             draw_char_xy(ch, x + k*6*sx, y, sx, sy, c);
@@ -1415,12 +1473,10 @@ df64_mode_t df64_get_mode(void)
 }
 void df64_set_message(const char *s)
 {
-    size_t i;
     if (!s) return;
     df_lock();
-    for (i=0U; i<sizeof(message_text)-1U && s[i]; ++i)
-        message_text[i] = (s[i]>='a' && s[i]<='z') ? (char)(s[i]-'a'+'A') : s[i];
-    message_text[i]='\0';
+    message_clean(message_text, sizeof(message_text), DF64_MESSAGE_MAX, s);
+    message_upper(message_text);
     df_unlock();
 }
 void df64_get_message(char *out, size_t capacity)

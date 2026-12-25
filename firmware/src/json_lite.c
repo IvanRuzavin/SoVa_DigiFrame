@@ -1,4 +1,5 @@
 #include "json_lite.h"
+#include "utf8_text.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -92,14 +93,6 @@ const char *json_member(const char *obj, const char *key)
     return NULL;
 }
 
-static int hex_val(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 bool json_string(const char *p, char *out, size_t capacity)
 {
     size_t used = 0;
@@ -120,27 +113,23 @@ bool json_string(const char *p, char *out, size_t capacity)
             case 'n': case 'r': case 't': c = ' '; break;
             case 'b': case 'f': c = ' '; break;
             case 'u': {
-                int v = 0;
-                for (int i = 0; i < 4; ++i) {
-                    int h = hex_val(p[i]);
-                    if (h < 0) {
-                        return false;
-                    }
-                    v = v * 16 + h;
+                uint32_t cp;
+                char buf[4];
+                size_t n;
+                if (!utf8_json_unicode(&p, &cp)) {
+                    return false;
                 }
-                p += 4;
-                c = (v >= 32 && v < 127) ? (char)v : '?';
-                break;
+                n = utf8_put(cp, buf);
+                if (used + n >= capacity) {
+                    return false;
+                }
+                memcpy(out + used, buf, n);
+                used += n;
+                continue;
             }
             case '"': case '\\': case '/': break;
             default: return false;
             }
-        } else if ((unsigned char)c >= 0x80U) {
-            /* Skip UTF-8 continuation bytes; show one '?' per character. */
-            while (((unsigned char)*p & 0xC0U) == 0x80U) {
-                ++p;
-            }
-            c = '?';
         }
         if (used + 1U >= capacity) {
             return false;

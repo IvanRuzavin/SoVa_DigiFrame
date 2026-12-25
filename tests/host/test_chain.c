@@ -8,6 +8,7 @@
 #include "matrixrgb.h"
 #include "digiframe64.h"
 #include "app_config.h"
+#include "utf8_text.h"
 
 static int cfg_calls, init_calls, setup_calls, reset_calls, fill_calls;
 static int write_calls, brightness_calls, failed_once;
@@ -197,6 +198,34 @@ static void test_message_layout(void)
     lit_rows(&top,&bottom);
     assert(top>=0 && bottom<64);
 }
+/* Russian letters: each has its own glyph, and a line is measured in
+ * characters, not in bytes. */
+static void test_russian_message(void)
+{
+    static uint16_t seen[33][64][64];
+    df64_time_t c={0};
+    char text[2U*DF64_MESSAGE_MAX+1U];
+    int top, bottom;
+    c.valid=true; c.year=2026; c.month=12; c.day=14; c.hour=12;
+    df64_set_mode(DF64_MESSAGE);
+    for (int i=0;i<33;++i) {
+        text[utf8_put(i<32 ? 0x430U+(uint32_t)i : 0x451U,text)]='\0';
+        df64_set_message(text);
+        render_drained(&c,NULL);
+        lit_rows(&top,&bottom);
+        assert(top>=0);
+        for (int y=0;y<64;++y) for (int x=0;x<64;++x)
+            seen[i][y][x]=df64_test_desired((uint16_t)x,(uint16_t)y);
+        for (int j=0;j<i;++j) assert(memcmp(seen[i],seen[j],sizeof(seen[i]))!=0);
+    }
+    /* 64 letters without a space: all eight lines are used. */
+    for (unsigned int i=0U;i<DF64_MESSAGE_MAX;++i) memcpy(text+2U*i,"\320\226",2U);
+    text[2U*DF64_MESSAGE_MAX]='\0';
+    df64_set_message(text);
+    render_drained(&c,NULL);
+    lit_rows(&top,&bottom);
+    assert(top<=4 && bottom>=56);
+}
 /* Every picture draws something, and its animation steps stay small. */
 static void test_pictures(void)
 {
@@ -385,7 +414,8 @@ int main(void)
     }
     test_owl_moods();
     test_message_layout();
+    test_russian_message();
     test_pictures();
-    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, time-based animation, two owls sleeping + scarves, full-screen message, pictures, RDY recovery (%d SPI pixels)\n",write_calls);
+    printf("PASS: single FT900, 4S pattern, configurable 4-panel position/rotation, brightness + 21:00/07:00 schedule, dirty cache, time-based animation, two owls sleeping + scarves, full-screen message, Russian letters, pictures, RDY recovery (%d SPI pixels)\n",write_calls);
     return 0;
 }

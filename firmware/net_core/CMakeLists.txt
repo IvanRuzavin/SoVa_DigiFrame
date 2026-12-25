@@ -31,4 +31,5 @@ target_sources(app PRIVATE
   ${FW}/src/telegram_control.c
   ${FW}/src/remote_control.c
   ${FW}/src/json_lite.c
+  ${FW}/src/utf8_text.c
 )

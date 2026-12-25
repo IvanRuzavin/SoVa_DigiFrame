@@ -33,6 +33,18 @@ int main(void)
     assert(telegram_apply_command(cmd, reply, sizeof(reply)));
     assert(df64_get_mode() == DF64_MESSAGE);
 
+    /* Russian text: Telegram escapes it as \\uXXXX. */
+    assert(telegram_decode_update(
+        "{\"ok\":true,\"result\":[{\"update_id\":501,\"message\":{\"message_id\":2,"
+        "\"chat\":{\"id\":825605299},\"text\":\"/message \\u041b\\u044e\\u0431\\u043b\\u044e \\u0451!\"}}]}",
+        "825605299", &next, cmd, sizeof(cmd)) == TG_UPDATE_AUTHORIZED);
+    assert(telegram_apply_command(cmd, reply, sizeof(reply)));
+    {
+        char msg[DF64_MESSAGE_BYTES + 1U];
+        df64_get_message(msg, sizeof(msg));
+        assert(strcmp(msg, "\320\233\320\256\320\221\320\233\320\256\040\320\201!") == 0);
+    }
+
     /* Someone else's chat: skipped, but the offset still moves on, and no
      * command is left behind in the buffer. */
     next = 0;

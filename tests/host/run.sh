@@ -10,7 +10,7 @@ FLAGS="-std=c99 -Wall -Wextra -Werror -DDF64_TEST -DSOVA_HOST_TEST -Itests/host/
 
 chain() {   # $1 = name, rest = extra -D flags
     name=$1; shift
-    $CC $FLAGS "$@" firmware/src/digiframe64.c tests/host/test_chain.c -o "$OUT/$name"
+    $CC $FLAGS "$@" firmware/src/digiframe64.c firmware/src/utf8_text.c tests/host/test_chain.c -o "$OUT/$name"
     "$OUT/$name"
 }
 
@@ -34,12 +34,12 @@ chain chain_rewired \
 
 # Clock, JSON and the SoVa app protocol.
 $CC $FLAGS firmware/src/clock.c firmware/src/json_lite.c firmware/src/remote_control.c \
-   firmware/src/digiframe64.c tests/host/mock_ft900.c tests/host/test_net.c \
+   firmware/src/digiframe64.c firmware/src/utf8_text.c tests/host/mock_ft900.c tests/host/test_net.c \
    -o "$OUT/net"
 "$OUT/net"
 
 # Telegram command parser (no network).
 $CC $FLAGS -DTELEGRAM_CONTROL_TEST firmware/src/telegram_control.c \
-   firmware/src/digiframe64.c tests/host/mock_ft900.c tests/host/test_telegram.c \
+   firmware/src/digiframe64.c firmware/src/utf8_text.c tests/host/mock_ft900.c tests/host/test_telegram.c \
    -o "$OUT/telegram"
 "$OUT/telegram"

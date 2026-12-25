@@ -181,7 +181,7 @@ disagree on these addresses. The M85 runs without data cache, so the buffers nee
 
 icmsg reads each message into a buffer of `CONFIG_PBUF_RX_READ_BUF_SIZE` bytes. A bigger message is never read and
 the link stalls on it for good: no error, just nothing more arrives. The default (128) is smaller than the weather
-message (136 bytes), so both images set it to 256, and `frame_ipc.h` refuses to build if a message outgrows it.
+message (136 bytes) and the screen state, so both images set it to 256, and `frame_ipc.h` refuses to build if a message outgrows it.
 
 Peripherals are split the same way, in the two devicetree overlays: the M85 keeps SPI1, the Matrix RGB pins and the
 UART8 console; the M33 gets UART7 and the ESP pins. Each side disables what belongs to the other.
@@ -198,7 +198,7 @@ and a sequence number.
 | `WEATHER` | M33 to M85 | `weather_data_t` | every 20 min |
 | `AIR` | M33 to M85 | `air_data_t` | every 30 min |
 | `SET_MODE` | M33 to M85 | screen 0..6 | Telegram or app command |
-| `SET_MESSAGE` | M33 to M85 | up to 64 characters | Telegram or app command |
+| `SET_MESSAGE` | M33 to M85 | up to 64 characters, UTF-8 (128 bytes) | Telegram or app command |
 | `SET_BRIGHTNESS` | M33 to M85 | 0..100 % | Telegram or app command |
 | `SET_PICTURE` | M33 to M85 | picture 0..4 | Telegram or app command |
 | `STATE` | M85 to M33 | acknowledged seq, mode, picture, brightness %, FT900 level, safe pacing, message | after each command, and every second |
@@ -446,6 +446,7 @@ runs them and builds both firmware variants.
 | `firmware/src/telegram_control.c` | M33 | Telegram polling, chat filter, commands, replies |
 | `firmware/src/remote_control.c` | M33 | Firebase sign-in, Firestore control and status |
 | `firmware/src/json_lite.c` | both | small JSON helpers |
+| `firmware/src/utf8_text.c` | both | UTF-8 decoding, reducing a message to the letters the font has |
 | `firmware/include/frame_ipc.h` | both | the IPC message format |
 | `firmware/include/app_config.h` | M85 | panel placement, brightness levels and times |
 | `firmware/include/secrets.h` | M33 | Wi-Fi, Telegram, Firebase credentials (git-ignored) |

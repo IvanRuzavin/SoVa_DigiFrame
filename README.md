@@ -155,6 +155,7 @@ The bot is polled every 6 s. Messages from any other chat are ignored.
   asleep: aqua and yellow for the big owl, rose and white for the small one. Change the times and temperature in `app_config.h` (`DF64_SLEEP_START_MIN`, `DF64_SLEEP_END_MIN`, `DF64_SCARF_BELOW_X10`).
 - **Message.** The text fills the whole frame. It is word-wrapped and drawn as big as it fits: "HI" in two letters
   56 pixels tall, a full 64 characters in eight small lines. Each line has its own colour, and nothing moves.
+  Latin and Russian letters work, from Telegram and from the app (shown in capitals); an emoji shows as `?`.
 - **Pictures** (screen 5): a beating heart, two owls on a branch with a heart above them, flowers with a butterfly,
   a rainbow, and a starry night with the real moon phase and a shooting star. Each changes only a few LEDs per step;
   the heartbeat moves the heart's outline by one pixel.

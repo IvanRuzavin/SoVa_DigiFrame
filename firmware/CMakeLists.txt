@@ -23,6 +23,7 @@ target_sources(app PRIVATE
   src/matrixrgb.c
   src/weather_data.c   # weather texts and tips for the screens
   src/json_lite.c
+  src/utf8_text.c
 )
 
 if(CONFIG_DIGIFRAME_DUAL_CORE)
